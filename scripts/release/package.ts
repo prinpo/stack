@@ -6,7 +6,9 @@ import { fileURLToPath } from "node:url";
 
 import { dependencies, devDependencies } from "../../package.json";
 import { generateDatabaseExports } from "../generate-database-exports";
+import { generateVite } from "../generate-vite";
 import { command } from "./command";
+import { documentedExample } from "./documentation";
 import { validateInitializer } from "./initializer";
 
 export { command } from "./command";
@@ -22,6 +24,7 @@ export async function preparePackage(source: string, output: string, version: st
     await writeFile(join(stage, "package.json"), JSON.stringify(manifest, null, 2) + "\n");
     for (const file of [...manifest.files, "README.md", "LICENSE"])
       await cp(join(source, file), join(stage, file), { recursive: true });
+    await generateVite(stage);
     await generateDatabaseExports(join(stage, "src/database/generated"));
     const tarball = join(output, `prinpo-stack-${version}.tgz`);
     command(["bun", "pm", "pack", "--ignore-scripts", "--filename", tarball], stage);
@@ -33,20 +36,6 @@ export async function preparePackage(source: string, output: string, version: st
   } finally {
     await rm(stage, { recursive: true, force: true });
   }
-}
-
-/** Extract the configuration example from the documentation installed with this release. */
-async function documentedExample(
-  packageRoot: string,
-  file: string,
-  heading: string,
-  language: string,
-) {
-  const markdown = await readFile(join(packageRoot, "docs", "consumer", file), "utf8");
-  const section = markdown.split(`## ${heading}\n`)[1]?.split("\n## ")[0];
-  const example = section?.split(`\`\`\`${language}\n`)[1]?.split("\n```")[0];
-  if (!example) throw new Error(`Missing documented ${heading} example in ${file}`);
-  return example;
 }
 
 /** Exercise an installed tarball, never a workspace link or a parent node_modules. */
@@ -123,6 +112,20 @@ if (await response.text() !== "packed" || isStructuredApiError(null)) throw new 
       await documentedExample(packageRoot, "application-patterns.md", "tsconfig.json", "json"),
     );
     command(["bun", "install", "--ignore-scripts"], consumer, env);
+    command(
+      [
+        "node",
+        "--input-type=module",
+        "-e",
+        `
+      import {stack, stackImports, stackTooling} from "@prinpo/stack/vite";
+      if(!stack({api:true}).length || !stackImports().paths.length || !stackTooling().lint.options.typeCheck)
+        throw new Error("Missing Vite+ integration");
+    `,
+      ],
+      consumer,
+      env,
+    );
     await validateInitializer(tarball, version, cli, env);
     await mkdir(join(consumer, "src"), { recursive: true });
     await writeFile(

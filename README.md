@@ -30,6 +30,22 @@ Edit `src/routes/index.tsx` to change the home page. Use the generated `AGENTS.m
 
 Start with the [documentation entry point](docs/consumer/README.md), [capability map](docs/consumer/capabilities.md), and [application patterns](docs/consumer/application-patterns.md). The references cover all Stack-owned helpers and operational CLI workflows; native APIs link to upstream documentation.
 
+Upgrading from 0.1.2? Follow the [migration guide](docs/consumer/migration-0.1.2.md) to regenerate environment accessors and simplify development scripts.
+
+## Monorepo development
+
+For a [Bun workspace](docs/consumer/monorepo.md) that includes `apps/*`, install [Portless](https://portless.sh) separately and run these commands from the workspace root.
+
+```sh
+bunx @prinpo/stack init apps/shop --fullstack --portless --no-editor
+bunx @prinpo/stack init apps/admin --fullstack --portless --no-editor
+bun run --filter shop --filter admin dev
+```
+
+Open the URLs Portless prints, normally `https://shop.localhost` and `https://admin.localhost`. Each app gets a private backend port and a same-origin API. Existing apps only need a unique name in their dev script, for example `"dev": "portless shop stack dev"`. See [Portless development](docs/consumer/development.md#named-urls-with-portless) for API routing and [workspace initialization](docs/consumer/cli.md#initialize-a-project) for project setup.
+
+The [runnable monorepo example](https://github.com/prinpo/stack/tree/main/examples/monorepo) includes two full-stack apps, a gallery, an API, a worker and two shared packages. Use `stack doctor --workspace` to check the workspace and [`stack build --standalone`](docs/consumer/production.md#standalone-directory) to deploy an individual app.
+
 ## Installation boundary
 
 Stack requires Bun. Linux is the tested CLI platform; other operating systems are not blocked but remain unverified. Stack owns its integrated library dependencies; UI applications install compatible React and React DOM peers, and applications own their Vite+ development tooling. Backend-only applications do not require React.

@@ -6,7 +6,9 @@ const scriptName = z.string().regex(/\S/, "Expected a package.json script name")
 const commandScripts = z.strictObject({ pre: scriptName.optional(), post: scriptName.optional() });
 const startupScripts = commandScripts.pick({ pre: true });
 
+const keys = z.array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/)).optional();
 export const stackConfigSchema = z.strictObject({
+  devEnv: z.strictObject({ compose: keys, scripts: keys }).optional(),
   compose: z
     .strictObject({ dev: composePolicy.optional(), preview: composePolicy.optional() })
     .optional(),

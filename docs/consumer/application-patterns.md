@@ -29,9 +29,25 @@ These are reference conventions, not a scaffolding walkthrough. Use [the capabil
 
 ## New project setup
 
-Prefer `bunx @prinpo/stack init` from the parent directory. The initializer supplies a TanStack Router frontend, the version-matched local Vite+ toolchain, React peers, Git hooks, and an agent-documentation pointer. See [initializer usage](cli.md#initialize-a-project) for editor selection and unattended arguments. The manifest below is a reference for integrating Stack into an existing application.
+Prefer `bunx @prinpo/stack init` from the parent directory. The default starter supplies a TanStack Router frontend. Choose `--fullstack` to include a backend or `--backend` for HTTP only. Each starter has version-matched local Vite+ tools. Only browser starters need React peers. See [workspace conventions](monorepo.md) for shared tooling and catalogs. Standalone projects also get Git hooks. See [initializer usage](cli.md#initialize-a-project) for editor selection and unattended arguments. The manifest below is a reference for integrating Stack into an existing application.
 
 Initialized projects use Vitest through `vite-plus/test`, discovering tests under `src/` and `tests/`. Empty suites pass. Run `bun run check`, `bun run test`, `bun run fmt`, and `bun run lint`; all resolve the application-local toolchain. Keep this configuration when adding application files. Generated files are excluded from formatting/linting, while TypeScript still sees generated modules.
+
+For a workspace policy, install Stack where the root Vite+ config can import it. The same static `@prinpo/stack/vite` import works during Node task planning and Bun execution. Use `stackTooling()` for shared generated-file exclusions and type-aware checks. Optionally apply `stackImports()` to Stack apps to direct imports to the corresponding public Blocks. Scope these rules to Stack packages in mixed workspaces.
+
+```ts
+import { stackImports, stackTooling } from "@prinpo/stack/vite";
+import { defineConfig } from "vite-plus";
+
+const { fmt, lint } = stackTooling();
+export default defineConfig({
+  fmt,
+  lint: {
+    ...lint,
+    rules: { ...lint.rules, "no-restricted-imports": ["error", stackImports()] },
+  },
+});
+```
 
 When upgrading an existing application to this toolchain and running Vitest with Bun, set `test.pool` to `"threads"` in its Vite configuration. Vitest 5.1.1's forks pool requires a child-process IPC method unavailable in Bun 1.4.5.
 
@@ -91,7 +107,7 @@ app/
 
 `src/index.html` and `src/server/index.ts` are the CLI's frontend/backend detection points. Optional `src/server/worker.ts` is the independently scalable worker entry; workers-only applications can omit both HTTP and browser entries. Generated environment modules must be inside `src/env-gen/`; tool configuration, environment schemas, and managed `migrations/` stay at the application root. Keep the standard outputs `dist/client/`, `dist/server/`, and `dist/manifest.json` for the CLI lifecycle. Remaining feature organization is recommended rather than enforced.
 
-For an existing application, retain compatible feature organization. Change the required entry/configuration conventions and adopt the relevant Blocks without restructuring unrelated code. Backend-only applications omit the browser entry and frontend tooling. Frontend-only applications omit the server entry and API proxy.
+For an existing application, retain compatible feature organization. Change the required entry/configuration conventions and adopt the relevant Blocks without restructuring unrelated code. Backend-only applications omit the browser entry and React plugins. They can still use Vite+ for checks and tests. Frontend-only applications omit the server entry and API proxy.
 
 ## package.json
 
@@ -116,6 +132,7 @@ This complete full-stack manifest shows the tested toolchain for this Stack docu
     "react-dom": "19.3.1"
   },
   "devDependencies": {
+    "@tanstack/react-router": "1.170.46",
     "@types/bun": "1.4.5",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
@@ -136,7 +153,7 @@ This complete full-stack manifest shows the tested toolchain for this Stack docu
 }
 ```
 
-React and React DOM remain application-owned shared instances. Stack's `peerDependencies` describes the compatible ranges for the installed release. Vite+ and TypeScript are application-owned development tools. For later dependency upgrades, use a supported tested toolchain rather than treating the pinned versions in this reference as a universal compatibility promise.
+The Router development dependency lets TypeScript find the native module augmentations under isolated workspace installs. Match the exact `@tanstack/react-router` version in Stack’s dependencies. React and React DOM remain application-owned shared instances. Stack's `peerDependencies` describes the compatible ranges for the installed release. Vite+ and TypeScript are application-owned development tools. For later dependency upgrades, use a supported tested toolchain rather than treating the pinned versions in this reference as a universal compatibility promise.
 
 The installed package exposes the ordinary local `stack` binary. Use package scripts above or `bunx --no-install stack <command>`; [CLI guidance](cli.md) covers operations and diagnosis. Direct Vite+ commands use the local toolchain through `bun --bun vp <command>`.
 

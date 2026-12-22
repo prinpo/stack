@@ -27,3 +27,4 @@ dist
 !examples/fullstack/env/server/.env.production
 !examples/fullstack/env/client/.env.preview
 !examples/fullstack/env/server/.env.preview
+src/generated/

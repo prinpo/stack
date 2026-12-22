@@ -7,13 +7,15 @@ import type { ComposePolicy } from "../config/schema";
 import { composeFiles, inspectCompose } from "./project";
 import { stop } from "./tools";
 
-async function docker(
+async function runDocker(
+  env: NodeJS.ProcessEnv,
   args: string[],
   options: { signal?: AbortSignal; timeout?: number; capture?: boolean } = {},
 ) {
   const { signal, timeout, capture } = options;
   if (signal?.aborted) return { status: Number(signal.reason), stdout: "" };
   const child = spawn("docker", args, {
+    env,
     detached: true,
     stdio: ["ignore", capture ? "pipe" : "inherit", "inherit"],
   });
@@ -52,7 +54,8 @@ async function docker(
 
 type ComposeMode = keyof typeof composeFiles;
 
-function composeProject(mode: ComposeMode, command: string) {
+function composeProject(mode: ComposeMode, command: string, env: NodeJS.ProcessEnv = process.env) {
+  const docker = runDocker.bind(null, env);
   const file = composeFiles[mode];
   const args = ["compose", "-f", file];
   let target: string[] = [];
@@ -78,7 +81,7 @@ function composeProject(mode: ComposeMode, command: string) {
       }
       // Explicit Docker environment settings already select a stable target. Pin an
       // implicit context so a later `docker context use` cannot redirect cleanup.
-      if (!process.env.DOCKER_CONTEXT && !process.env.DOCKER_HOST) {
+      if (!env.DOCKER_CONTEXT && !env.DOCKER_HOST) {
         const context = await docker(["context", "show"], {
           signal,
           timeout: 15_000,
@@ -165,9 +168,13 @@ function composeProject(mode: ComposeMode, command: string) {
 }
 
 /** Manage infrastructure for one local session, without loading app configuration. */
-export function sessionCompose(mode: ComposeMode, policy: ComposePolicy = "managed") {
+export function sessionCompose(
+  mode: ComposeMode,
+  policy: ComposePolicy = "managed",
+  env?: NodeJS.ProcessEnv,
+) {
   const { enabled } = inspectCompose(mode, policy);
-  const project = composeProject(mode, mode);
+  const project = composeProject(mode, mode, env);
   let started = false;
   return {
     async start(signal: AbortSignal) {

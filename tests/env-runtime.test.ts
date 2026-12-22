@@ -21,7 +21,7 @@ async function runtime(files: Record<string, string>, source: string, cliPath?: 
     const env: NodeJS.ProcessEnv = { ...process.env, VARLOCK_TELEMETRY_DISABLED: "1" };
     for (const key of Object.keys(env)) {
       if (
-        ["HOST", "PORT", "NODE_ENV", "SHARED_SETTING"].includes(key) ||
+        ["HOST", "PORT", "NODE_ENV", "APP_ORIGIN", "SHARED_SETTING"].includes(key) ||
         key.startsWith("_VARLOCK") ||
         key.startsWith("__VARLOCK")
       )
@@ -316,3 +316,26 @@ try {
     expect(result.stdout).toContain("MANAGED_VITE_OK");
   },
 );
+
+test.each([
+  ["PORT=3489\n", "http://127.0.0.1:3489"],
+  ["NODE_ENV=production\n", "undefined"],
+  ["APP_ORIGIN=https://shop.example/\n", "https://shop.example"],
+  ["NODE_ENV=production\nAPP_ORIGIN=https://shop.example\n", "https://shop.example"],
+])("server ENV exposes the application origin for %s", async (values, origin) => {
+  const result = await runtime(
+    { "env/server/.env": values },
+    `import {loadServerEnv} from "@prinpo/stack/env/server";
+  await loadServerEnv(); const {ENV}=await import("@prinpo/stack/env"); console.log(ENV.APP_ORIGIN);`,
+  );
+  expect(result.stdout.trim(), result.stderr).toBe(origin);
+});
+
+test("server ENV rejects callback paths in APP_ORIGIN", async () => {
+  const result = await runtime(
+    { "env/server/.env": "APP_ORIGIN=https://shop.example/path\n" },
+    'import {loadServerEnv} from "@prinpo/stack/env/server";await loadServerEnv();',
+  );
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain("APP_ORIGIN");
+});

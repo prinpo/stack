@@ -1,12 +1,14 @@
 import { defineCommand, showUsage } from "citty";
 import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { parseArgs } from "node:util";
 
+import { updateAccessors } from "../env/accessors";
+import { preflightCodegen } from "../env/graph";
 import { serverEnvPaths } from "../env/paths";
-import { validateEnvCodegenPaths } from "../env/server";
 import { environment, profileArgs, takeOptions } from "./options";
 import { absolute } from "./project";
-import { runBun, tool } from "./tools";
+import { runBun, runBunStatus, tool } from "./tools";
 
 function nativeCommand(operation: "load" | "codegen" | "run") {
   const command = defineCommand({
@@ -38,38 +40,37 @@ function nativeCommand(operation: "load" | "codegen" | "run") {
           strict: false,
           allowPositionals: true,
         }).values.path ?? [];
-      const validateClient = async () => {
-        const { validateClientEnv } = await import("../env/server");
-        await validateClientEnv(
-          [absolute("env/client"), ...extra.filter((path) => typeof path === "string")],
-          env.APP_ENV,
-        );
-      };
-      if (operation === "codegen") {
-        for (const area of selected ? [selected] : ["client", "server"])
-          if (existsSync(`env/${area}`)) {
-            if (area === "client") await validateClient();
-            const paths = area === "server" ? serverEnvPaths() : [absolute("env/client")];
-            await validateEnvCodegenPaths(
-              [...paths, ...extra.filter((path) => typeof path === "string")],
-              env.APP_ENV,
-            );
-            await runBun(
-              [binary, operation, ...paths.flatMap((path) => ["--path", path]), ...rest],
-              env,
-            );
-          }
-      } else {
-        if (selected === "client") await validateClient();
-        const paths = selected === "client" ? [absolute("env/client")] : serverEnvPaths();
-        await validateEnvCodegenPaths(
-          [...paths, ...extra.filter((path) => typeof path === "string")],
-          env.APP_ENV,
-        );
-        await runBun(
+      const areas = selected
+        ? [selected]
+        : operation === "codegen"
+          ? ["client", "server"]
+          : ["server"];
+      for (const area of areas) {
+        if (operation === "codegen" && !existsSync(`env/${area}`)) continue;
+        const paths = area === "client" ? [absolute("env/client")] : serverEnvPaths();
+        const allPaths = [...paths, ...extra.filter((path) => typeof path === "string")];
+        if (area === "client") {
+          const { validateClientEnv } = await import("../env/server");
+          await validateClientEnv(allPaths, env.APP_ENV);
+        }
+        const outputs = await preflightCodegen(allPaths, env.APP_ENV, operation === "codegen");
+        if (operation === "run" && outputs.length && boundary >= 0 && rest[boundary + 1]) {
+          rest.splice(
+            boundary + 1,
+            0,
+            process.execPath,
+            "--no-env-file",
+            join(import.meta.dir, "env-exec.ts"),
+            JSON.stringify(outputs),
+          );
+        }
+        const status = await runBunStatus(
           [binary, operation, ...paths.flatMap((path) => ["--path", path]), ...rest],
           env,
         );
+        // Varlock can write generated files even if resolution later fails.
+        updateAccessors(outputs);
+        if (status !== 0) process.exit(status);
       }
     },
   });

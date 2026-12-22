@@ -6,6 +6,7 @@ import {
   mkdtemp,
   readFile,
   readdir,
+  rename,
   rm,
   symlink,
   writeFile,
@@ -14,6 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { command } from "./command";
+import { documentedExample } from "./documentation";
 
 /** Publish only the candidate tarball to an ephemeral registry, not to npm. */
 export async function validateInitializer(
@@ -150,6 +152,137 @@ console.log(server.url.origin);
     const plain = await readdir(join(root, "no-editors"));
     if (plain.includes(".zed") || plain.includes(".vscode"))
       throw new Error("Unattended initialization generated unsolicited editor settings");
+
+    const workspace = join(root, "workspace");
+    await mkdir(workspace);
+    const manifestPath = join(workspace, "package.json");
+    const packageRoot = join(app, "node_modules/@prinpo/stack");
+    const example = (heading: string, language: string) =>
+      documentedExample(packageRoot, "monorepo.md", heading, language);
+    const workspaceManifest = JSON.parse(await example("Workspace root", "json"));
+    workspaceManifest.catalog["@prinpo/stack"] = version;
+    const workspacePackage = JSON.stringify(workspaceManifest);
+    await writeFile(
+      join(workspace, "bunfig.toml"),
+      'env = false\n[install]\nlinker = "isolated"\nauto = "disable"\n',
+    );
+    await writeFile(join(workspace, "AGENTS.md"), "Workspace rules");
+    await writeFile(join(workspace, "tsconfig.base.json"), '{"compilerOptions":{"strict":true}}');
+    await writeFile(manifestPath, workspacePackage);
+    command([cli, "init", "apps/service", "--portless", "--fullstack"], workspace, installEnv);
+    const member = join(workspace, "apps/service");
+    const memberPackage = JSON.parse(await readFile(join(member, "package.json"), "utf8"));
+    if (
+      memberPackage.scripts.dev !== "portless --name service stack dev" ||
+      memberPackage.scripts.prepare
+    )
+      throw new Error("Incorrect workspace scripts");
+    if ((await readFile(manifestPath, "utf8")) !== workspacePackage)
+      throw new Error("Initializer changed the workspace manifest");
+    await access(join(workspace, "bun.lock"));
+    const files = await readdir(member);
+    if (files.includes(".git") || files.includes("bun.lock"))
+      throw new Error("Initializer nested a repository or lockfile");
+    // Migrate the installed starter using the shipped examples. No direct Varlock
+    // dependency or parent node_modules should be available to the generated code.
+    const shared = join(workspace, "packages/messages");
+    await mkdir(shared, { recursive: true });
+    await writeFile(join(shared, "package.json"), await example("Share a source package", "json"));
+    await writeFile(join(shared, "index.ts"), await example("Share a source package", "ts"));
+    memberPackage.dependencies["@demo/messages"] = "workspace:*";
+    await writeFile(join(member, "package.json"), JSON.stringify(memberPackage));
+    await writeFile(
+      join(member, "src/server/app.ts"),
+      await example("Use the shared package", "ts"),
+    );
+    await writeFile(
+      join(member, "vite.config.ts"),
+      await documentedExample(
+        packageRoot,
+        "migration-0.1.2.md",
+        "Update URLs and Vite configuration",
+        "ts",
+      ),
+    );
+    for (const side of ["server", "client"])
+      await mkdir(join(member, "env", side), { recursive: true });
+    await writeFile(
+      join(member, "env/server/.env.schema"),
+      await documentedExample(
+        packageRoot,
+        "migration-0.1.2.md",
+        "Regenerate environment accessors",
+        "dotenv",
+      ),
+    );
+    await writeFile(
+      join(member, "env/client/.env.schema"),
+      await documentedExample(packageRoot, "env.md", "Schemas, values, and typed access", "dotenv"),
+    );
+    await writeFile(join(member, "env/client/.env"), "CLIENT_PUBLIC_STATIC=workspace\n");
+    await writeFile(
+      join(member, "src/main.tsx"),
+      'import { ENV } from "./env-gen/client";\ndocument.title = ENV.CLIENT_PUBLIC_DYNAMIC;\n' +
+        (await readFile(join(member, "src/main.tsx"), "utf8")),
+    );
+    command(["bun", "install"], workspace, installEnv);
+    command(["bun", "run", "stack", "env", "codegen"], member, installEnv);
+    const checkEnv = `
+      import { loadServerEnv } from "@prinpo/stack/env/server";
+      await loadServerEnv({client:false});
+      const { ENV }=await import("./src/env-gen/server.ts");
+      if(ENV.SERVICE_LABEL!=="shop" || ENV.APP_ORIGIN!=="https://shop.example") throw new Error("Broken server accessor");
+    `;
+    const runtimeEnv = { ...installEnv, APP_ORIGIN: "https://shop.example" };
+    command(["bun", "--no-env-file", "-e", checkEnv], member, runtimeEnv);
+    command(
+      [
+        "bun",
+        "run",
+        "stack",
+        "env",
+        "run",
+        "--server",
+        "--",
+        "bun",
+        "--no-env-file",
+        "-e",
+        checkEnv,
+      ],
+      member,
+      runtimeEnv,
+    );
+    command(["bun", "run", "build", "--standalone"], member, installEnv);
+    const deployed = join(root, "deployed");
+    await rename(join(member, "dist/standalone"), deployed);
+    command(
+      [
+        "bun",
+        "--no-env-file",
+        "-e",
+        `
+      ${checkEnv}
+      const {app}=await import("./dist/server/src/server/app.ts");
+      const res=await app.handle(new Request("http://localhost/api/health"));
+      const health=await res.json();
+      if(!health.ok || health.message!=="Hello from the workspace") throw new Error("Relocated health endpoint failed");
+    `,
+      ],
+      deployed,
+      runtimeEnv,
+    );
+    await access(join(deployed, "dist/client/index.html"));
+    await access(join(member, "dist/client/index.html"));
+    await access(join(member, "dist/server/index.js"));
+    if (memberPackage.dependencies.react !== "catalog:" || files.includes("AGENTS.md"))
+      throw new Error("Initializer did not inherit workspace conventions");
+    command([cli, "init", "apps/api", "--backend", "--portless"], workspace, installEnv);
+    const api = join(workspace, "apps/api");
+    command(["bun", "run", "build"], api, installEnv);
+    await access(join(api, "dist/server/index.js"));
+    if ((await readdir(join(api, "src"))).includes("index.html"))
+      throw new Error("Unexpected frontend");
+    command([cli, "doctor", "--workspace"], workspace, installEnv);
   } finally {
     if (registry && registry.exitCode === null && registry.signalCode === null) {
       registry.kill("SIGTERM");

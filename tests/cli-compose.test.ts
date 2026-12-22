@@ -604,3 +604,30 @@ test("a failed HTTP preview skips the worker and stops Compose", async () => {
   expect(await events(cwd)).toContain("up\nstop\n");
   await expect(readFile(join(cwd, "worker-started"))).rejects.toThrow();
 });
+
+test("development resolves only selected server variables for Compose and scripts", async () => {
+  const cwd = await fixture();
+  await mkdir(join(cwd, "env/server"), { recursive: true });
+  await writeFile(
+    join(cwd, "env/server/.env.schema"),
+    "# @redact=false @preventLeaks=false\n# ---\nCOMPOSE_FIXTURE_VALUE=compose-only\nSCRIPT_VALUE=script-only\nOTHER=exec(`touch leaked`)\n",
+  );
+  await writeFile(
+    join(cwd, "package.json"),
+    JSON.stringify({
+      scripts: { prepare: 'echo "$SCRIPT_VALUE/$COMPOSE_FIXTURE_VALUE" > selected' },
+    }),
+  );
+  await writeFile(
+    join(cwd, "stack.config.ts"),
+    'export default {devEnv:{compose:["COMPOSE_FIXTURE_VALUE"],scripts:["SCRIPT_VALUE"]},scripts:{dev:{pre:"prepare"}}}',
+  );
+  await writeFile(join(cwd, "ready"), "");
+  const dev = launch(cwd);
+  await expect.poll(async () => (await events(cwd)) || dev.output()).toContain("app-start");
+  dev.child.kill("SIGTERM");
+  await dev.exited;
+  expect(await readFile(join(cwd, "docker-commands"), "utf8")).toContain("compose-only");
+  expect(await readFile(join(cwd, "selected"), "utf8")).toBe("script-only/\n");
+  await expect(readFile(join(cwd, "leaked"))).rejects.toThrow();
+});

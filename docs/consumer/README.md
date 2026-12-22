@@ -5,14 +5,16 @@ type: index
 topics: [agents, documentation, capabilities, conventions]
 related:
   title: Read by task
-  links: [capabilities.md, application-patterns.md, cli.md]
+  links: [capabilities.md, application-patterns.md, monorepo.md, migration-0.1.2.md, cli.md]
 ---
 
 # Stack documentation for agents
 
 Stack composes native libraries through `@prinpo/stack/...` imports and adds integration helpers. Use its applicable Blocks, utilities, and CLI workflows before writing application-specific integration code. Applications choose the capabilities they need and own product behavior, UI, and policies.
 
-For a new project, run `bunx @prinpo/stack init` from its parent directory. It creates a TanStack Router frontend with local tooling and an agent-documentation pointer. See [initialization](cli.md#initialize-a-project).
+For a new project, run `bunx @prinpo/stack init` from its parent directory. Choose `--frontend` (default), `--backend` or `--fullstack`. Add `--portless` for a named development URL. See [initialization](cli.md#initialize-a-project).
+
+For a Bun workspace, follow [monorepo setup](monorepo.md). For an existing 0.1.2 installation, follow [the upgrade guide](migration-0.1.2.md) before regenerating environment types or changing development scripts.
 
 ## Application AGENTS.md pointer
 
@@ -22,6 +24,7 @@ Copy this into the consuming application's `AGENTS.md`:
 Before creating or changing application structure, frontend, backend, API queries,
 environment, database, authentication, logging, internationalization, background jobs, or development/build workflows,
 read node_modules/@prinpo/stack/docs/consumer/README.md and follow its task-specific links.
+In a workspace, look for the installed package in the consuming app or at the root.
 Use Stack's applicable Blocks, helpers, and CLI before implementing custom integration.
 ```
 
@@ -30,6 +33,8 @@ Use Stack's applicable Blocks, helpers, and CLI before implementing custom integ
 | Task                                                                           | Read                                            |
 | ------------------------------------------------------------------------------ | ----------------------------------------------- |
 | Discover supported Blocks, utilities, and import paths                         | [Capability map](capabilities.md)               |
+| Upgrade existing 0.1.2 apps and generated environment modules                  | [Upgrade guide](migration-0.1.2.md)             |
+| Share packages, configure named URLs, or diagnose a workspace                  | [Monorepo](monorepo.md)                         |
 | Create application files or decide where code belongs                          | [Application patterns](application-patterns.md) |
 | Render React, add file routes, configure Vite or devtools                      | [Frontend](frontend.md)                         |
 | Define Elysia routes, validation, server startup, typed Eden calls             | [Backend](backend.md)                           |

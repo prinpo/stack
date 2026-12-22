@@ -32,7 +32,7 @@ const runtimeInputs: [RegExp, string[]][] = [
     ["auth-startup", ...envTests, ...cliTests],
   ],
   [
-    /^src\/(?:vite|router-generator|react)\.tsx?$|^tests\/test-utils\/vite-server\.ts$/,
+    /^src\/(?:vite(?:-tooling)?|router-generator|react)\.tsx?$|^scripts\/generate-vite\.ts$|^tests\/test-utils\/vite-server\.ts$/,
     [...viteTests, "cli", "cli-compose", "package-release"],
   ],
   [/^src\/browser-log\/preload\.ts$/, ["browser-log", "browser-log-dev"]],
