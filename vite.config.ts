@@ -46,6 +46,7 @@ export default defineConfig({
       "**/routeTree.gen.ts",
       "examples/fullstack/src/env-gen/**",
       "src/database/generated/**",
+      "src/generated/**",
     ],
     options: {
       typeAware: true,
@@ -62,6 +63,7 @@ export default defineConfig({
       "**/routeTree.gen.ts",
       "examples/fullstack/src/env-gen/**",
       "src/database/generated/**",
+      "src/generated/**",
     ],
     sortImports: {
       groups: [

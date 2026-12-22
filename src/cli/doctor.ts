@@ -4,11 +4,16 @@ import { readStackConfig } from "../config/load";
 import { color, intro } from "./output";
 import { inspectProject } from "./project";
 import { inspectLifecycleScripts } from "./scripts";
+import { workspaceDoctor } from "./workspace-doctor";
 
 const command = defineCommand({
   meta: { description: "Explain the detected application structure" },
   args: {
     json: { type: "boolean", description: "Output JSON for agents" },
+    workspace: {
+      type: "boolean",
+      description: "Check Stack applications across the Bun workspace",
+    },
     "auth-config": { type: "string", description: "Custom auth config path" },
     "auth-schema": { type: "string", description: "Custom generated auth schema path" },
   },
@@ -17,6 +22,7 @@ const command = defineCommand({
       await showUsage(command, { meta: { name: "stack" } });
       return;
     }
+    if (args.workspace) return workspaceDoctor(!!args.json);
     const stack = await readStackConfig();
     const project = inspectProject(
       { config: args["auth-config"], schema: args["auth-schema"] },

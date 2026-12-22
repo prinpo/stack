@@ -20,26 +20,50 @@ The [Stack Vite preset](frontend.md) combines React, file-route generation, opti
 
 File-route generation owns generated route output. Keep generated files out of formatting/linting and modify route source instead. Configuration remains native Vite+ configuration at the application root. Public files live under `src/public/`; HTML at `src/index.html` references `/main.tsx` because `src/` is Vite's root.
 
+## Named URLs with Portless
+
+See the [two-app walkthrough](monorepo.md#start-two-full-stack-apps) for a runnable workspace.
+
+Install [Portless](https://portless.sh) separately. Give each application a unique name in its `package.json` dev script. The same script works for frontend-only, backend-only, and full-stack applications.
+
+```json
+{
+  "scripts": {
+    "dev": "portless shop stack dev"
+  }
+}
+```
+
+Use `portless admin stack dev` for a second application. Run `bun run dev` in each directory, or `bun run --filter shop --filter admin dev` from the Bun workspace root. Open the public URLs printed at startup. With the default proxy, `https://shop.localhost/api/orders` reaches the shop backend and `https://admin.localhost/api/orders` reaches the admin backend.
+
+- With a frontend, Stack binds Vite to the listener assigned by Portless. Vite serves the browser and hot updates through the named URL. If the API runs separately, the managed proxy still reads its target from `env/server`.
+- With both entries, use `stack({ api: true })` and `startServer` as usual. Stack assigns a private loopback port per session and shares it with the managed Vite proxy. Each API keeps its port across restarts. An explicit `api.target` still selects that target.
+- With just a backend, `startServer` listens directly on the assigned port.
+
+Stack detects `PORTLESS_URL` together with `PORT` during `stack dev`. Keep browser requests relative to the current origin. Use server [`ENV.APP_ORIGIN`](env.md) for absolute links and auth callbacks. A custom backend must honor the supplied `HOST` and `PORT`. Without Portless, `PORT` keeps its normal backend meaning and Vite uses its own settings. Portless does not manage ports published by Docker Compose.
+
 ## Watching and session ownership
 
 A worker-only application uses `stack dev` for watched development. With HTTP and worker entries, `stack dev` runs the backend in producer-only mode and starts the worker entry in its own process. Edits under `src/server/` and changes to shared files imported by either entry under `src/` drain and restart the managed backend and worker. Vite handles browser-only edits. Compose stays available throughout the reload.
 
-In applications without a worker entry, Stack launches Vite+ for browser development and Bun's code watcher for the backend. Frontend/backend output has distinct labels, including stderr, and screen clearing is disabled. Native tool colors are preserved in terminals. `NO_COLOR` disables colors; `FORCE_COLOR` can force them.
+Declare shared packages in the consuming member's dependencies with `"@workspace/ui": "workspace:*"` and export their source files. Vite follows linked browser modules and applies hot updates in each app. Stack discovers direct workspace imports in the backend and worker, then follows declared workspace dependencies transitively. Changes in those packages drain and restart the server processes in each consuming app. Browser-only packages leave the backend running. Reinstall and restart development after changing the workspace dependency graph.
+
+Without a worker or workspace dependencies, Stack uses Bun's code watcher for the backend. Frontend/backend output has distinct labels, including stderr, and screen clearing is disabled. Native tool colors are preserved in terminals. `NO_COLOR` disables colors; `FORCE_COLOR` can force them.
 
 An unexpected child exit stops its siblings and fails the session. Ctrl+C stops application processes, then managed Compose services. Use one managed development session for an application rather than starting conflicting copies on the same ports.
 
-| Change                                                               | Development behavior                                                                                       |
-| -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| Browser source/routes                                                | Native Vite/React/router tooling handles updates                                                           |
-| Backend imports/source                                               | Stack drains HTTP and worker on source edits when a worker entry exists. Otherwise Bun reloads the backend |
-| Files under an existing `env/server/` with a backend or worker entry | Stack restarts every detected application process with refreshed settings                                  |
-| Client schema sources                                                | Vite tracks schema configuration dependencies; dynamic client values are read when HTML is prepared        |
-| Newly created schema directories or external server-schema imports   | Restart `stack dev` manually                                                                               |
-| `docker-compose.dev.yml`                                             | Restart `stack dev` manually                                                                               |
+| Change                                                               | Development behavior                                                                                                         |
+| -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| Browser source/routes                                                | Native Vite/React/router tooling handles updates                                                                             |
+| Backend imports/source                                               | Stack drains HTTP and worker on source edits when a worker or workspace dependency exists. Otherwise Bun reloads the backend |
+| Files under an existing `env/server/` with a backend or worker entry | Stack restarts every detected application process with refreshed settings                                                    |
+| Client schema sources                                                | Vite tracks schema configuration dependencies; dynamic client values are read when HTML is prepared                          |
+| Newly created schema directories or external server-schema imports   | Restart `stack dev` manually                                                                                                 |
+| `docker-compose.dev.yml`                                             | Restart `stack dev` manually                                                                                                 |
 
 Compose dependencies stay running while application processes restart. Stack does not provide general infrastructure reconfiguration or recovery after readiness succeeds.
 
-Managed backend termination and server-environment restarts allow `JOBS_SHUTDOWN_TIMEOUT_MS` plus 2,500 milliseconds of connection-cleanup time before forcing the process group to exit. The CLI resolves only that setting to select the budget, leaving unrelated credentials to backend startup. Worker-enabled projects use the same graceful shutdown on source edits. Restart the session manually for changes to worker dependencies outside the application source tree. See [jobs lifecycle](jobs.md#standalone-runtime-and-shutdown).
+Managed backend termination and server-environment restarts allow `JOBS_SHUTDOWN_TIMEOUT_MS` plus 2,500 milliseconds of connection-cleanup time before forcing the process group to exit. The CLI resolves only that setting to select the budget, leaving unrelated credentials to backend startup. Worker-enabled projects use the same graceful shutdown on source edits. Restart manually for changes outside the app and its linked source packages. See [jobs lifecycle](jobs.md#standalone-runtime-and-shutdown).
 
 ## Preview a local build
 
@@ -62,7 +86,21 @@ services:
       - "127.0.0.1:8025:8025"
 ```
 
-Configure images, volumes, healthchecks, ports, profiles, and service environments through Docker Compose's native configuration. Stack uses normal Compose selection; it does not choose services or activate additional profiles. Application Varlock files are not automatically loaded or forwarded to Compose. Configure Compose's own environment mechanism explicitly when needed.
+Configure images, volumes, healthchecks, ports, profiles, and service environments through Docker Compose's native configuration. Stack uses normal Compose selection; it does not choose services or activate additional profiles. Application Varlock files are not automatically loaded or forwarded to Compose. When Compose needs a few declared server values, list just those keys in `stack.config.ts`. Use a separate list for development pre/post scripts.
+
+```ts
+import { defineConfig } from "@prinpo/stack/config";
+
+export default defineConfig({
+  devEnv: {
+    compose: ["DEV_POSTGRES_PASSWORD", "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY"],
+    scripts: ["SEED_BUCKET"],
+  },
+  scripts: { dev: { pre: "prepare:dev" } },
+});
+```
+
+Use a plain `stack dev` or `portless shop stack dev` script. Stack resolves the selected keys and their dependencies once at session startup and adds only the listed values to each recipient's inherited environment. Restart the session to refresh them. Existing process variables still pass through. The standard server, Stack database commands and scripts using `loadServerEnv` load their own configuration. They need no outer `stack env run --server --inject vars` wrapper. Explicit `stack docker` operations and preview retain Docker's own environment rules.
 
 Set `compose.dev` or `compose.preview` in [Stack configuration](cli.md#configure-lifecycle-ownership) to choose the policy for that session.
 

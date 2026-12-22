@@ -9,6 +9,8 @@ related:
     [
       README.md,
       application-patterns.md,
+      monorepo.md,
+      migration-0.1.2.md,
       frontend.md,
       backend.md,
       eden-query.md,
@@ -75,30 +77,35 @@ A **Block** is a composable Stack capability, usable independently wherever its 
 
 ## Development tooling
 
-| Capability                                                                                                                                        | Canonical reference                             |
-| ------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
-| `stack()` Vite preset and `StackOptions`: React, file-route generation/splitting, shared React resolution, API proxy, native React/Router options | [Frontend](frontend.md)                         |
-| Native router devtools                                                                                                                            | [Frontend](frontend.md)                         |
-| Environment build replacement and development/runtime HTML configuration                                                                          | [Environment](env.md)                           |
-| Local built application and worker with optional `docker-compose.preview.yml` dependencies                                                        | [CLI preview](cli.md#local-build-preview)       |
-| One development session for frontend, backend and worker, watch/restart behavior, optional `docker-compose.dev.yml`, readiness and cleanup        | [Development](development.md)                   |
-| Explicit server-to-browser logs and auth development delivery                                                                                     | [Logging](logger.md), [Authentication](auth.md) |
+| Capability                                                                                                                                        | Canonical reference                                               |
+| ------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| `stack()` Vite preset and `StackOptions`: React, file-route generation/splitting, shared React resolution, API proxy, native React/Router options | [Frontend](frontend.md)                                           |
+| Workspace catalogs, named URLs with Portless, shared package hot updates, separate server and worker restarts                                     | [Monorepo](monorepo.md)                                           |
+| Vite+ task planning, `stackTooling()` and `stackImports()` from `@prinpo/stack/vite`                                                              | [Application patterns](application-patterns.md#new-project-setup) |
+| Development `APP_ORIGIN`, scoped `devEnv.compose` and `devEnv.scripts`                                                                            | [Environment](env.md), [Development](development.md)              |
+| Native router devtools                                                                                                                            | [Frontend](frontend.md)                                           |
+| Environment build replacement and development/runtime HTML configuration                                                                          | [Environment](env.md)                                             |
+| Local built application and worker with optional `docker-compose.preview.yml` dependencies                                                        | [CLI preview](cli.md#local-build-preview)                         |
+| One development session for frontend, backend and worker, watch/restart behavior, optional `docker-compose.dev.yml`, readiness and cleanup        | [Development](development.md)                                     |
+| Explicit server-to-browser logs and auth development delivery                                                                                     | [Logging](logger.md), [Authentication](auth.md)                   |
 
 ## CLI
 
 All command workflows, machine output, flags, help, exit statuses, and diagnostic boundaries are owned by the [CLI reference](cli.md).
 
-| Area        | Commands                                                                                     |
-| ----------- | -------------------------------------------------------------------------------------------- |
-| Application | `init`, `dev`, `build`, `preview`, `start`, `worker`, `worker --check` and profile selection |
-| Diagnostics | `doctor`, `doctor --json`, `logs`, log selectors/filters, `--json`, `--follow`, `--dir`      |
-| Environment | `env load`, `env codegen`, `env run`                                                         |
-| Database    | `db generate`, `migrate`, `push`, `pull`, `studio`, `check`, `up`, `export`                  |
-| i18n        | `i18n`, native GT CLI commands and flags                                                     |
-| Auth        | `auth generate`, `check`, `info`, `secret`                                                   |
-| Discovery   | `--help`, leaf-command help, `--version`                                                     |
+| Area        | Commands                                                                                                                                                                   |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Application | `init` with frontend, backend, full-stack and Portless options, `dev`, `build`, `build --standalone`, `preview`, `start`, `worker`, `worker --check` and profile selection |
+| Diagnostics | `doctor`, `doctor --workspace`, `doctor --json`, `logs`, log selectors/filters, `--json`, `--follow`, `--dir`                                                              |
+| Environment | `env load`, `env codegen`, `env run`                                                                                                                                       |
+| Database    | `db generate`, `migrate`, `push`, `pull`, `studio`, `check`, `up`, `export`                                                                                                |
+| i18n        | `i18n`, native GT CLI commands and flags                                                                                                                                   |
+| Auth        | `auth generate`, `check`, `info`, `secret`                                                                                                                                 |
+| Discovery   | `--help`, leaf-command help, `--version`                                                                                                                                   |
 
 ## Build and production
+
+See [standalone directories](production.md#standalone-directory) to deploy one app outside the workspace and [upgrading from 0.1.2](migration-0.1.2.md) for existing apps.
 
 [Production](production.md) owns credential-free builds, output manifests, build assets, profile selection, runtime public configuration, startup migrations, frontend-only serving, SPA fallback/API 404 behavior, process handoff, and shutdown. Detailed environment, database, and auth contracts remain in their capability guides.
 

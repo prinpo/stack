@@ -56,7 +56,7 @@ export function spawnBun(
   return child;
 }
 
-export async function runBun(
+export async function runBunStatus(
   args: string[],
   env: NodeJS.ProcessEnv,
   stdout: "inherit" | "ignore" = "inherit",
@@ -73,9 +73,14 @@ export async function runBun(
       child.once("error", reject);
       child.once("close", (code, signal) => done(code ?? (signal === "SIGINT" ? 130 : 143)));
     });
-    if (status !== 0) process.exit(status);
+    return status;
   } finally {
     process.off("SIGINT", onInterrupt);
     process.off("SIGTERM", onInterrupt);
   }
+}
+
+export async function runBun(...args: Parameters<typeof runBunStatus>) {
+  const status = await runBunStatus(...args);
+  if (status !== 0) process.exit(status);
 }

@@ -22,20 +22,30 @@ For direct execution, `bun --no-env-file` also disables Bun dotenv loading.
 
 ## Initialize a project
 
-From the parent directory, run `bunx @prinpo/stack init`. It asks for a simple lowercase unscoped npm package name, then optional Zed/VS Code settings. Both or neither editor can be selected. All prompts finish before files are created.
+For multiple apps follow [the workspace walkthrough](monorepo.md). Existing apps can [upgrade from 0.1.2](migration-0.1.2.md) in place.
+
+From the parent directory, run `bunx @prinpo/stack init`. It asks for a lowercase unscoped npm package name or a workspace path, then optional Zed/VS Code settings. Both or neither editor can be selected. All prompts finish before files are created.
 
 ```sh
 bunx @prinpo/stack init my-app --no-editor
 bunx @prinpo/stack@nightly init my-app --editor zed --editor vscode
+bunx @prinpo/stack init apps/shop --fullstack --portless
+bunx @prinpo/stack init apps/api --backend --portless
 ```
 
-A supplied name skips only the name prompt. Editor flags skip the editor prompt; without a terminal, omitted editor flags mean no editor files. Without a terminal or a name, initialization fails with usage instructions. Unknown editors, conflicting flags, path names, and all existing destinations are rejected before writing. `--editor` can be repeated; `--no-editor` cannot be combined with it.
+A supplied name skips the name prompt. In a workspace, editor settings are opt-in. Editor flags skip the editor prompt; without a terminal, omitted editor flags mean no editor files. Without a terminal or a name, initialization fails with usage instructions. Unknown editors, conflicting flags, absolute paths, traversal, and existing destinations are rejected before writing. `--editor` can be repeated; `--no-editor` cannot be combined with it.
 
-Initialization installs the exact Stack release running the command and that release's pinned local tooling, plus compatible React peers. It creates a TanStack Router frontend, editable configuration, `AGENTS.md`, a README, and a Git repository on `main` with hooks. It then formats and checks files and runs Vitest. Run `bun run dev` in the new directory and edit `src/routes/index.tsx` to change the home page. Add backend and worker entry points as needed.
+Initialization installs the exact Stack release running the command and that release's pinned local tooling, plus compatible React peers for browser apps. The default `--frontend` creates a TanStack Router frontend. Choose `--fullstack` to add a same-origin API or `--backend` for an API without React. Both API variants include `GET /api/health`. Each project gets editable configuration and a README. Standalone projects get a Git repository on `main` with hooks. It then formats and checks files and runs Vitest. Run `bun run dev` in the new directory. Edit `src/routes/index.tsx` for the home page or `src/server/app.ts` for the API.
+
+In a Bun monorepo, declare the destination in the root `package.json` workspaces first. For example, with `"workspaces": ["apps/*"]`, run `init apps/shop` from the root or `init shop` from `apps/`. Stack uses `shop` as the package name, creates missing parent directories, runs `bun install` at the workspace root, and checks the new app in its own directory. The workspace owns Git, hooks, the lockfile, linker, and dependency overrides. Stack leaves the root manifest alone. Paths with multiple components must match the workspace configuration.
+
+The initializer reuses compatible default Bun catalog entries with `catalog:`. Run the Stack release pinned in the catalog. Incompatible catalogs, overrides, old Bun pins and duplicate package names fail before creation. The generated TypeScript config extends the root `tsconfig.base.json` or `tsconfig.json` when available. Root Vite+ policy and `AGENTS.md` stay at the root when present. Declare app dependencies directly even when using a hoisted linker.
+
+The optional `--portless` flag writes `"dev": "portless --name shop stack dev"` for a project named `shop`. The explicit `--name` also works for names that double as Portless commands, such as `service`. Choose a single DNS label and install [Portless separately](development.md#named-urls-with-portless). Without the flag, the script remains `stack dev`.
 
 On failure or interruption after creation, inspect the retained project and follow the recovery command. Cancelling a prompt creates nothing.
 
-Bun and Git are prerequisites. Linux is tested; the CLI does not reject other platforms, but unsupported operations may fail. Editor files do not install extensions: install Oxc for Zed or VS Code's recommended Vite Plus Extension Pack. Use local commands from the project root, such as `bun run check` and `bun run test`.
+Bun is required. Standalone initialization also requires Git. Linux is tested; the CLI does not reject other platforms, but unsupported operations may fail. Editor files do not install extensions: install Oxc for Zed or VS Code's recommended Vite Plus Extension Pack. Use local commands from the project root, such as `bun run check` and `bun run test`.
 
 ## Choose a command by evidence needed
 
@@ -60,10 +70,13 @@ Use the actual command exit status when deciding whether a step succeeded. Stack
 
 ```sh
 bunx --no-install stack doctor --json
+bunx --no-install stack doctor --workspace --json
 bunx --no-install stack doctor --auth-config src/server/auth/options.ts --auth-schema src/server/database/auth.generated.ts --json
 ```
 
 Doctor imports and validates the optional `stack.config.ts` and inspects the other conventional files structurally. It resolves no credentials, starts no services, and runs no lifecycle scripts. Its JSON includes `config` with the Stack configuration source and registered scripts. Inspect `enabled`, `ready`, and `reason` where present in `frontend`, `backend`, `worker`, `database`, `auth`, `i18n`, `compose`, and `previewCompose`. `env.client` and `env.server` report directory presence. Compose and database findings distinguish configuration overrides from missing files.
+
+From a workspace root or member, `stack doctor --workspace` checks Stack apps in separate processes. With an isolated linker, run the command from a member that installs Stack. JSON contains `applications` with per-app reports, shared `packages`, and `issues`. Issues produce a nonzero exit. Checks include duplicate package and Portless names, common port conflicts, missing workspace dependencies, toolchain compatibility and Bun dotenv settings. Port checks use defaults and literal settings in development scripts, `vite.config.ts` and server env files. Computed ports and external proxy configuration require runtime verification.
 
 Respond to findings at their actual boundary:
 
@@ -95,7 +108,7 @@ export default defineConfig({
 
 Compose defaults to `managed` for both `dev` and `preview`. Use `start-only` to leave the project running or `external` to manage it independently. `database: "external"` leaves migrations under explicit ownership even if a root `drizzle.config.ts` exists. See [Compose dependencies](development.md#development-compose-dependencies) and [the database lifecycle](database.md#migration-ownership-and-diagnostic-boundaries).
 
-Each script name refers to one entry in the app's `package.json`. Stack executes that entry with `/bin/sh` and makes local package binaries available. Register each phase explicitly. Scripts inherit the command's environment, including `APP_ENV` and `NODE_ENV`. Use `stack env run` inside a script that needs Varlock to resolve settings. Compose continues to use Docker's own environment rules.
+Each script name refers to one entry in the app's `package.json`. Stack executes that entry with `/bin/sh` and makes local package binaries available. Register each phase explicitly. Scripts inherit the command's environment, including `APP_ENV` and `NODE_ENV`. For development, [select individual variables](development.md#development-compose-dependencies) with `devEnv.compose` and `devEnv.scripts`. Other phases can use `stack env run` inside the specific script that needs Varlock.
 
 | Command           | `pre`                                                                | `post`                                                  |
 | ----------------- | -------------------------------------------------------------------- | ------------------------------------------------------- |
@@ -152,7 +165,7 @@ bunx --no-install stack env run --env staging -- bun scripts/job.ts
 
 `load` and `run` default to the effective server graph, including Stack-owned connection settings. `--client` selects the independent public client graph. `--client` and `--server` are mutually exclusive. Codegen without a selector processes both existing conventional schema directories; absent optional directories are skipped, but an explicitly selected missing directory fails. Existing invalid schemas and missing generation annotations fail normally.
 
-Use native Varlock options and output for these operations. Help before `env run --` describes the environment operation; arguments after `--`, including help flags, belong to the executed program. Server codegen includes Stack's owned declarations. Generated destinations must be literal paths inside `src/env-gen/`. See [environment](env.md) for exposure, profiles, and resolver behavior. Configuration reports may contain application data: keep credentials out of checked-in diagnosis artifacts.
+Use native Varlock options and output for these operations. Help before `env run --` describes the environment operation; arguments after `--`, including help flags, belong to the executed program. Server codegen includes Stack's owned declarations. Local TypeScript accessors use `@prinpo/stack/env`, including when these commands generate them automatically. Generated destinations must be literal paths inside `src/env-gen/`. See [environment](env.md) for exposure, profiles, and resolver behavior. Configuration reports may contain application data: keep credentials out of checked-in diagnosis artifacts.
 
 ## Database changes
 
@@ -200,6 +213,7 @@ bunx --no-install stack auth secret
 ```sh
 bunx --no-install stack dev
 bunx --no-install stack build
+bunx --no-install stack build --standalone
 bunx --no-install stack preview
 bunx --no-install stack preview --env preview
 bunx --no-install stack start
@@ -219,6 +233,8 @@ bunx --no-install stack --version
 | `stack worker`  | Run a jobs worker in production                | production  | production              |
 
 For these commands, `--env` takes precedence over inherited `APP_ENV`, then the default in the table applies. The profile selects runtime files for both the app and worker. Browser values compiled into the build keep their build-time values.
+
+Use `stack build --standalone` to include a [relocatable Bun deployment](production.md#standalone-directory) in `dist/standalone/`. Ordinary builds also clear a previous standalone directory.
 
 ### Local build preview
 

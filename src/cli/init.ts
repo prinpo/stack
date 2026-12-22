@@ -2,10 +2,12 @@ import { cancel, intro, isCancel, log, multiselect, outro, text } from "@clack/p
 import { defineCommand, showUsage } from "citty";
 import { spawn } from "node:child_process";
 import { lstat, mkdir } from "node:fs/promises";
-import { resolve } from "node:path";
+import { basename, dirname, resolve } from "node:path";
 
 import { stopProcessGroup } from "../processes";
+import { type AppKind, projectDependencies } from "./init/dependencies";
 import { writeProject } from "./init/project";
+import { workspaceRoot } from "./workspace";
 
 function validateName(name: string) {
   if (
@@ -16,24 +18,49 @@ function validateName(name: string) {
     return "Use a lowercase, unscoped npm package name without path separators.";
 }
 
-async function validateDestination(name: string) {
-  const invalid = validateName(name);
-  if (invalid) return invalid;
-  try {
-    await lstat(resolve(name));
-    return `Destination already exists: ${name}`;
-  } catch (error) {
-    if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
+async function destination(path: string, portless: boolean) {
+  const parts = path.split("/");
+  for (const part of parts) {
+    const invalid = validateName(part);
+    if (invalid) return invalid;
   }
+  const name = basename(path);
+  if (portless && !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(name))
+    return "Use a single DNS label for --portless (up to 63 letters, digits or internal hyphens).";
+
+  const directory = resolve(path);
+  const workspace = workspaceRoot(directory);
+  if (!workspace && parts.length > 1)
+    return "Use a project name or a path matched by your package.json workspaces.";
+  // Never follow a symlink out of the selected workspace.
+  let current = process.cwd();
+  for (const part of parts) {
+    current = resolve(current, part);
+    try {
+      const entry = await lstat(current);
+      if (current === directory) return `Destination already exists: ${path}`;
+      if (!entry.isDirectory()) return `Expected a directory: ${current}`;
+    } catch (error) {
+      if (error instanceof Error && "code" in error && error.code === "ENOENT") break;
+      throw error;
+    }
+  }
+  return { name, directory, workspace };
 }
 
 function parseOptions(rawArgs: string[]) {
   let name: string | undefined;
+  let kind: AppKind | undefined;
+  let portless = false;
   let noEditor = false;
   const editors: Array<"zed" | "vscode"> = [];
   for (let index = 0; index < rawArgs.length; index++) {
     const value = rawArgs[index]!;
-    if (value === "--no-editor") noEditor = true;
+    if (value === "--frontend" || value === "--backend" || value === "--fullstack") {
+      if (kind) throw new Error("Choose one of --frontend, --backend or --fullstack.");
+      kind = value.slice(2) as AppKind;
+    } else if (value === "--portless") portless = true;
+    else if (value === "--no-editor") noEditor = true;
     else if (value === "--editor" || value.startsWith("--editor=")) {
       const editor = value === "--editor" ? rawArgs[++index] : value.slice("--editor=".length);
       if (editor !== "zed" && editor !== "vscode")
@@ -45,16 +72,29 @@ function parseOptions(rawArgs: string[]) {
     else name = value;
   }
   if (noEditor && editors.length) throw new Error("--editor and --no-editor cannot be combined.");
-  return { name, editors, editorSpecified: noEditor || editors.length > 0 };
+  return {
+    name,
+    kind: kind ?? "frontend",
+    portless,
+    editors,
+    editorSpecified: noEditor || editors.length > 0,
+  };
 }
 
 const command = defineCommand({
-  meta: { description: "Initialize a Stack project with a TanStack Router frontend" },
+  meta: { description: "Initialize a Stack application" },
   args: {
     name: {
       type: "positional",
       required: false,
-      description: "New project directory and package name",
+      description: "New project name or workspace path (apps/my-app)",
+    },
+    frontend: { type: "boolean", description: "TanStack Router frontend (default)" },
+    backend: { type: "boolean", description: "HTTP API only" },
+    fullstack: { type: "boolean", description: "Frontend with a same-origin API" },
+    portless: {
+      type: "boolean",
+      description: "Generate a named Portless dev script (install Portless separately)",
     },
     editor: { type: "string", description: "Generate zed or vscode settings; repeat for both" },
     "no-editor": { type: "boolean", description: "Skip editor settings" },
@@ -66,16 +106,16 @@ const command = defineCommand({
     }
     const options = parseOptions(rawArgs);
     const interactive = !!process.stdin.isTTY && !!process.stdout.isTTY && !process.env.CI;
-    if (options.name) {
-      const invalid = await validateDestination(options.name);
-      if (invalid) throw new Error(invalid);
-    } else {
+    if (!options.name) {
       if (!interactive)
         throw new Error("A project name is required. Use stack init my-app --no-editor.");
       intro("Create a Stack project");
       const name = await text({
-        message: "Project name",
-        validate: async (value) => validateDestination(value ?? ""),
+        message: "Project name or workspace path",
+        validate: async (value) => {
+          const result = await destination(value ?? "", options.portless);
+          if (typeof result === "string") return result;
+        },
       });
       if (isCancel(name)) {
         cancel("Initialization cancelled.");
@@ -84,7 +124,11 @@ const command = defineCommand({
       }
       options.name = name;
     }
-    if (interactive && !options.editorSpecified) {
+    const project = await destination(options.name, options.portless);
+    if (typeof project === "string") throw new Error(project);
+    const { directory, workspace } = project;
+    const pins = projectDependencies(project.name, options.kind, workspace);
+    if (interactive && !workspace && !options.editorSpecified) {
       const editors = await multiselect({
         message: "Editors (Space to select, Enter to continue; leave empty to skip)",
         options: [
@@ -101,22 +145,36 @@ const command = defineCommand({
       }
       options.editors = editors;
     }
-    if (!Bun.which("git"))
+    if (!workspace && !Bun.which("git"))
       throw new Error("Git is required to initialize a project. Install Git and retry.");
-    const directory = resolve(options.name);
+    if (workspace) await mkdir(dirname(directory), { recursive: true });
     // Exclusive creation also protects against a destination appearing during prompting.
     await mkdir(directory);
     let recovery = "bun install";
     try {
-      await writeProject(directory, options.name, options.editors);
-      recovery = "git init --initial-branch=main";
-      await runStep("Initialize Git on main", "git", ["init", "--initial-branch=main"], directory);
+      await writeProject({
+        ...project,
+        workspace: workspace?.root,
+        kind: options.kind,
+        pins,
+        editors: options.editors,
+        portless: options.portless,
+      });
+      if (!workspace) {
+        recovery = "git init --initial-branch=main";
+        await runStep(
+          "Initialize Git on main",
+          "git",
+          ["init", "--initial-branch=main"],
+          directory,
+        );
+      }
       recovery = "bun install";
       await runStep(
-        "Install dependencies and configure hooks",
+        workspace ? "Install workspace dependencies" : "Install dependencies and configure hooks",
         process.execPath,
         ["install"],
-        directory,
+        workspace?.root ?? directory,
       );
       recovery = "bun run fmt && bun run check";
       await runStep("Format project files", process.execPath, ["--bun", "vp", "fmt"], directory);
@@ -129,7 +187,9 @@ const command = defineCommand({
       );
       recovery = "bun run test";
       await runStep("Run tests", process.execPath, ["run", "test"], directory);
-      outro(`Ready: ${directory}\nRun bun run dev from the project directory.`);
+      outro(
+        `Ready: ${directory}\n${options.portless ? "Make sure Portless is installed. " : ""}Run bun run dev from the project directory.`,
+      );
     } catch (error) {
       const quoted = "'" + directory.replaceAll("'", "'\\''") + "'";
       throw new Error(

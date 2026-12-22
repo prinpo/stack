@@ -12,28 +12,44 @@ import { buildManifestVersion, readBuildManifest } from "../build-manifest";
 import { readStackConfig } from "../config/load";
 import { builtDatabase } from "../database/files";
 import { serverEnvPaths } from "../env/paths";
-import { loadStaticEnv, readJobsShutdownTimeout } from "../env/server";
+import { loadStaticEnv, readJobsShutdownTimeout, selectedServerValues } from "../env/server";
 import { jobsCleanupTimeoutMs } from "../jobs/lifecycle";
 import { sessionCompose } from "./compose";
 import { buildDatabase } from "./database-build";
-import { frontendArguments, frontendEnvironment } from "./frontend";
+import { frontendArguments, frontendEnvironment, frontendOrigin } from "./frontend";
 import { environment, profileArgs, takeOptions } from "./options";
 import { type Area, type BuildResult, buildSummary, heading, intro, restartNotice } from "./output";
-import { builtHttpEntry, builtWorkerEntry, capabilities, outputs, workerEntry } from "./project";
+import { portlessOrigin, reserveApiPort } from "./portless";
+import {
+  builtHttpEntry,
+  builtWorkerEntry,
+  capabilities,
+  inspectCompose,
+  outputs,
+  workerEntry,
+} from "./project";
 import { buildRuntime, runtimeInputs } from "./runtime-build";
 import { runLifecycleScript } from "./scripts";
+import { packageStandalone } from "./standalone";
 import { runBun, spawnBun, stop } from "./tools";
+import { type Member, dependenciesOf, localDependencies } from "./workspace";
 
 function lifecycleCommand(
   name: string,
   description: string,
-  action: (env: NodeJS.ProcessEnv) => Promise<void>,
+  action: (env: NodeJS.ProcessEnv, standalone: boolean) => Promise<void>,
 ) {
   const mode = name === "dev" ? "development" : "production";
   const defaultProfile = name === "preview" ? "development" : mode;
   const command = defineCommand({
     meta: { name, description },
     args: {
+      ...(name === "build" && {
+        standalone: {
+          type: "boolean" as const,
+          description: "Package a relocatable Bun runtime in dist/standalone",
+        },
+      }),
       env: {
         ...profileArgs.env,
         description: `Environment profile (defaults to APP_ENV or ${defaultProfile})`,
@@ -44,10 +60,15 @@ function lifecycleCommand(
         await showUsage(command, { meta: { name: "stack" } });
         return;
       }
-      const { values, rest } = takeOptions(rawArgs, ["env"]);
+      const { values, rest } = takeOptions(
+        rawArgs,
+        ["env"],
+        name === "build" ? ["standalone"] : [],
+      );
       if (rest.length) throw new Error(`Unexpected arguments: ${rest.join(" ")}`);
       await action(
         environment(typeof values.env === "string" ? values.env : undefined, mode, defaultProfile),
+        !!values.standalone,
       );
     },
   });
@@ -68,10 +89,11 @@ async function outputSize(directory: string): Promise<number> {
 export const build = lifecycleCommand(
   "build",
   "Build detected capabilities without deployment credentials",
-  async (env) => {
+  async (env, standalone) => {
     const started = performance.now();
     intro("build", env.APP_ENV);
     await rm(outputs.manifest, { force: true });
+    await rm("dist/standalone", { recursive: true, force: true });
     const { config } = await readStackConfig();
     const preStatus = await runLifecycleScript(config.scripts?.build?.pre, "build pre", env);
     if (preStatus) {
@@ -130,8 +152,7 @@ export const build = lifecycleCommand(
       return;
     }
     await mkdir("dist", { recursive: true });
-    await writeFile(
-      outputs.manifest,
+    const manifest =
       JSON.stringify({
         version: buildManifestVersion,
         ...app,
@@ -140,8 +161,17 @@ export const build = lifecycleCommand(
           database: config.database ?? "managed",
           scripts: { start: config.scripts?.start, worker: config.scripts?.worker },
         },
-      }) + "\n",
-    );
+      }) + "\n";
+    if (standalone) {
+      heading("backend", "Packaging standalone runtime in dist/standalone");
+      try {
+        packageStandalone(manifest);
+      } catch (error) {
+        await rm("dist/standalone", { recursive: true, force: true });
+        throw error;
+      }
+    }
+    await writeFile(outputs.manifest, manifest);
     buildSummary(results, performance.now() - started, env.APP_ENV ?? "production");
   },
 );
@@ -174,14 +204,14 @@ export const start = lifecycleCommand(
 
 type LocalCommand = { area: Area; args: string[]; waitForHttp?: boolean };
 
-function developmentCommands(app: ReturnType<typeof capabilities>) {
+function developmentCommands(app: ReturnType<typeof capabilities>, managedWatch: boolean) {
   const commands: LocalCommand[] = [];
   if (app.worker) commands.push({ area: "worker", args: [workerEntry] });
   if (app.backend)
     commands.push({
       area: "backend",
       args: [
-        ...(app.worker ? [] : ["--watch", "--no-clear-screen"]),
+        ...(managedWatch ? [] : ["--watch", "--no-clear-screen"]),
         "--preload",
         fileURLToPath(new URL("../browser-log/preload.ts", import.meta.url)),
         "src/server/index.ts",
@@ -231,7 +261,15 @@ export const dev = lifecycleCommand(
   async (env) => {
     const { config } = await readStackConfig();
     const app = capabilities(config);
-    return localSession("dev", env, app, developmentCommands(app), config);
+    const packages = app.backend || app.worker ? localDependencies() : [];
+    return localSession(
+      "dev",
+      env,
+      app,
+      developmentCommands(app, app.worker || packages.length > 0),
+      config,
+      packages,
+    );
   },
 );
 export const preview = lifecycleCommand(
@@ -250,9 +288,16 @@ async function localSession(
   app: ReturnType<typeof capabilities>,
   commands: LocalCommand[],
   config: StackConfig,
+  packages: Member[] = [],
 ) {
   const watching = mode === "dev";
+  const origin = watching && (app.frontend || app.backend) ? portlessOrigin(env) : undefined;
   intro(mode, env.APP_ENV);
+  if (origin) {
+    env.APP_ORIGIN ??= origin.url;
+    console.log(`Portless → ${origin.url}`);
+  }
+  let apiPort: string | undefined;
   let children: ChildProcess[] = [];
   const areas = new WeakMap<ChildProcess, Area>();
   const gracePeriods = new WeakMap<ChildProcess, number>();
@@ -263,8 +308,19 @@ async function localSession(
     await Promise.all(previous.filter((child) => areas.get(child) !== "worker").map(stopChild));
     await Promise.all(previous.filter((child) => areas.get(child) === "worker").map(stopChild));
   };
-  const compose = sessionCompose(mode, config.compose?.[mode]);
+  const selected = watching ? config.devEnv : undefined;
+  const composeKeys = inspectCompose(mode, config.compose?.[mode]).enabled
+    ? (selected?.compose ?? [])
+    : [];
   const scripts = config.scripts?.[mode];
+  const scriptKeys = scripts?.pre || scripts?.post ? (selected?.scripts ?? []) : [];
+  const values = await selectedServerValues([...new Set([...composeKeys, ...scriptKeys])], env);
+  const pick = (keys: string[]) => Object.fromEntries(keys.map((key) => [key, values[key]]));
+  const scriptEnv = { ...env, ...pick(scriptKeys) };
+  const compose = sessionCompose(mode, config.compose?.[mode], {
+    ...process.env,
+    ...pick(composeKeys),
+  });
   const cancellation = new AbortController();
   let postCancellation: AbortController | undefined;
   let runPost = false;
@@ -281,27 +337,48 @@ async function localSession(
       finish(status);
     }
   };
+  const managedWatch = app.worker || packages.length > 0;
+  let runtimePackages = new Set(packages.map((pkg) => pkg.dir));
   let imports: Set<string> | undefined;
   const launch = async (targets = commands) => {
     const grace =
       app.backend || app.worker
         ? await readJobsShutdownTimeout({ profile: env.APP_ENV, values: env })
         : 0;
-    if (watching && app.worker) {
+    if (watching && managedWatch) {
       // If the graph is incomplete, watch all source and let Bun report startup errors.
-      const inputs = await runtimeInputs(app.backend, true).catch(() => undefined);
+      const inputs = await runtimeInputs(app.backend, app.worker).catch(() => undefined);
+      const edges = inputs && Object.values(inputs).flatMap((input) => input.imports);
+      const direct = packages.filter(
+        (pkg) =>
+          !edges ||
+          edges.some(
+            (edge) =>
+              edge.path === pkg.name ||
+              edge.path.startsWith(pkg.name + "/") ||
+              resolve(edge.path).startsWith(pkg.dir + sep),
+          ),
+      );
+      runtimePackages = new Set(
+        direct.flatMap((pkg) => [pkg, ...dependenciesOf(pkg, packages)]).map((pkg) => pkg.dir),
+      );
       imports = inputs && new Set(Object.keys(inputs).map((path) => resolve(path)));
     }
     if (closing) return;
     launched = true;
     const sessionEnv = {
       ...env,
+      // Vite receives its listener via flags. The managed proxy must see the
+      // private API or the configured external backend, never Vite itself.
+      ...(origin && app.frontend && { HOST: apiPort ? "127.0.0.1" : undefined, PORT: apiPort }),
       _STACK_LOCAL_SESSION: "1",
       ...(!watching && { _STACK_DATABASE_BUILT: "1", _SERVE_CLIENT: app.frontend ? "1" : "0" }),
     };
     for (const command of targets) {
       const child = spawnBun(
-        command.args,
+        origin && command.area === "frontend"
+          ? [...command.args, "--host", origin.host, "--port", origin.port]
+          : command.args,
         watching && command.area === "frontend" ? frontendEnvironment(sessionEnv) : sessionEnv,
         "inherit",
         command.area,
@@ -355,12 +432,21 @@ async function localSession(
   const directories = watching
     ? [
         ...((app.backend || app.worker) && existsSync("env/server") ? ["env/server"] : []),
-        ...(app.worker ? ["src"] : []),
+        ...(managedWatch ? ["src", ...packages.map((pkg) => pkg.dir)] : []),
       ]
     : [];
   const watchers = directories.map((directory) =>
     watch(directory, { recursive: true }, (_, file) => {
       const changedPath = file ? join(directory, file) : directory;
+      const shared = directory !== "src" && directory !== "env/server";
+      if (
+        shared &&
+        (!runtimePackages.has(directory) ||
+          file
+            ?.split(sep)
+            .some((part) => ["node_modules", ".git", "dist", "coverage", ".turbo"].includes(part)))
+      )
+        return;
       const sourceEdit = directory === "src";
       if (
         sourceEdit &&
@@ -370,7 +456,7 @@ async function localSession(
         !imports.has(resolve(changedPath))
       )
         return;
-      if (!sourceEdit) restartFrontend = true;
+      if (!sourceEdit && !shared) restartFrontend = true;
       clearTimeout(debounce);
       debounce = setTimeout(() => {
         const fullRestart = restartFrontend;
@@ -411,10 +497,15 @@ async function localSession(
     const preStatus = await runLifecycleScript(
       scripts?.pre,
       `${mode} pre`,
-      env,
+      scriptEnv,
       cancellation.signal,
     );
     if (preStatus) close(preStatus);
+    using api =
+      !closing && origin && app.frontend && app.backend ? reserveApiPort(origin.port) : undefined;
+    apiPort = api?.port;
+    if (!closing && watching && app.frontend && (app.backend || app.worker) && !env.APP_ORIGIN)
+      env._STACK_FRONTEND_ORIGIN = await frontendOrigin(env);
     if (!closing) await launch();
     process.exitCode = await completed;
   } catch (error) {
@@ -431,7 +522,7 @@ async function localSession(
         const status = await runLifecycleScript(
           scripts.post,
           `${mode} post`,
-          env,
+          scriptEnv,
           postCancellation.signal,
         );
         process.exitCode ||= status;

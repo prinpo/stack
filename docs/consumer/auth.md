@@ -92,6 +92,19 @@ export const authHelpers = createAuthHelpers(auth);
 
 Declare `BETTER_AUTH_SECRET` as sensitive, dynamic, and required in the server environment schema. Declare `BETTER_AUTH_URL` as a dynamic required URL. Read credentials through the generated server environment module; see [environment configuration](env.md). Load the runtime instance only after `startServer` initializes the environment. The Elysia helper mounts the native handler under the configured Better Auth path (default `/api/auth`). It honors a custom `basePath` or a path in `baseURL`, so the rest of the app can serve API and browser routes.
 
+### Runtime URLs
+
+The example uses a dedicated `BETTER_AUTH_URL`. If authentication runs on this application's public origin and uses the default auth path, the generated server accessor can supply the URL instead. Remove the separate required declaration only after replacing all its uses. Before creating the auth instance, check that the deployment supplied an origin.
+
+```ts
+const origin = ENV.APP_ORIGIN;
+if (!origin) throw new Error("Set APP_ORIGIN for authentication");
+```
+
+Use `baseURL: origin` and `trustedOrigins: [origin]` for that same-origin example. During [Portless development](development.md#named-urls-with-portless) this uses the named public address. Set `APP_ORIGIN` explicitly for production and preview. It accepts an origin without a path.
+
+Keep a dedicated auth URL when a separate service owns authentication or the URL includes a path. Configure allowed client origins and provider callbacks for that service explicitly. Each app's `APP_ORIGIN` describes its own public address.
+
 ## Schema generation and database integration
 
 `stack auth generate` defaults to `src/server/auth/config.ts` and `src/server/database/auth.generated.ts`. It accepts an `authOptions` export, a native `auth` instance, or a default export of either options or an instance. Prefer connection-free options. The generator loads static configuration, uses the native relations-v2 adapter, and rewrites generated Drizzle imports to Stack's database paths. It does not connect to a database, enable auth methods, or apply SQL.

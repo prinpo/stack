@@ -3,87 +3,90 @@
 // 🛑 🛑 🛑 🛑 🛑 🛑 🛑 🛑 🛑 🛑 🛑 🛑 🛑 🛑 🛑 🛑 🛑 🛑 🛑 🛑 🛑 🛑
 /* eslint-disable */
 // @ts-nocheck
-import { ENV as _ENV } from 'varlock/env';
+import { ENV as _ENV } from '@prinpo/stack/env';
 
 export type CoercedEnvSchema = {
   /** **HOST** */
   HOST: string;
-  
+
   /** **PORT** */
   PORT: number;
-  
+
   /** **NODE_ENV** */
   NODE_ENV: "development" | "test" | "production";
-  
+
   /** **APP_ENV** */
   APP_ENV: string;
-  
+
   /** **JOBS_SHUTDOWN_TIMEOUT_MS** */
   JOBS_SHUTDOWN_TIMEOUT_MS: number;
-  
+
+  /** **APP_ORIGIN** */
+  APP_ORIGIN?: string;
+
   /** **LOG_DIR** */
   LOG_DIR: string;
-  
+
   /**
    * **DATABASE_URL** 🔐 _sensitive_  
    * File-backed SQLite for the database example. This value is resolved at startup.  
    */
   DATABASE_URL: string;
-  
+
   /**
    * **JOBS_REDIS_URL** 🔐 _sensitive_  
    * App-owned BullMQ connection. Override for deployed Redis or compatible services.  
    */
   JOBS_REDIS_URL: string;
-  
+
   /**
    * **SERVER_PUBLIC_STATIC**  
    * Validated during builds and read by the server at startup.  
    */
   SERVER_PUBLIC_STATIC: string;
-  
+
   /**
    * **SERVER_PUBLIC_DYNAMIC**  
    * Resolved and validated at server startup.  
    */
   SERVER_PUBLIC_DYNAMIC: string;
-  
+
   /**
    * **SERVER_SECRET_STATIC** 🔐 _sensitive_  
    * Dummy sandbox value, intentionally returned by /api/env. Never use real credentials here.  
    */
   SERVER_SECRET_STATIC: string;
-  
+
   /**
    * **SERVER_SECRET_DYNAMIC** 🔐 _sensitive_  
    * Dummy sandbox value, intentionally returned by /api/env. Never use real credentials here.  
    */
   SERVER_SECRET_DYNAMIC: string;
-  
+
   /**
    * **BETTER_AUTH_SECRET** 🔐 _sensitive_  
    * Auth deployment settings: never resolved by schema generation or builds.  
    */
   BETTER_AUTH_SECRET: string;
-  
+
   /** **BETTER_AUTH_URL** */
   BETTER_AUTH_URL: string;
-  
+
   /**
    * **JOBS_CONCURRENCY**  
    * Jobs processed concurrently by each utilities worker.  
    */
   JOBS_CONCURRENCY: number;
-  
+
   /**
    * **EXAMPLE_AUTH_MAIL_URL**  
    * Example Mailpit delivery endpoint. Production auth requires a configured sender.  
    */
   EXAMPLE_AUTH_MAIL_URL?: string;
-  
+
 };
 
-type _CoercedEnvSchema_727b3400 = CoercedEnvSchema;
+type _CoercedEnvSchema_10b4f375 = CoercedEnvSchema;
 
 export type EnvSchemaAsStrings = {
   [Property in keyof CoercedEnvSchema]:
@@ -91,9 +94,9 @@ export type EnvSchemaAsStrings = {
       : (NonNullable<CoercedEnvSchema[Property]> extends boolean ? ('true' | 'false') : string)
 };
 
-type _EnvSchemaAsStrings_727b3400 = EnvSchemaAsStrings;
+type _EnvSchemaAsStrings_10b4f375 = EnvSchemaAsStrings;
 
-export type PublicCoercedEnvSchema = Readonly<Pick<CoercedEnvSchema, 'HOST' | 'PORT' | 'NODE_ENV' | 'APP_ENV' | 'JOBS_SHUTDOWN_TIMEOUT_MS' | 'LOG_DIR' | 'SERVER_PUBLIC_STATIC' | 'SERVER_PUBLIC_DYNAMIC' | 'BETTER_AUTH_URL' | 'JOBS_CONCURRENCY' | 'EXAMPLE_AUTH_MAIL_URL'>>;
+export type PublicCoercedEnvSchema = Readonly<Pick<CoercedEnvSchema, 'HOST' | 'PORT' | 'NODE_ENV' | 'APP_ENV' | 'JOBS_SHUTDOWN_TIMEOUT_MS' | 'APP_ORIGIN' | 'LOG_DIR' | 'SERVER_PUBLIC_STATIC' | 'SERVER_PUBLIC_DYNAMIC' | 'BETTER_AUTH_URL' | 'JOBS_CONCURRENCY' | 'EXAMPLE_AUTH_MAIL_URL'>>;
 
 // re-export of the runtime ENV proxy, typed to this package's schema
 export const ENV = _ENV as unknown as Readonly<CoercedEnvSchema>;

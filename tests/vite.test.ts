@@ -156,3 +156,19 @@ test("new file routes are generated at configurable locations during development
     .poll(() => readFile(join(root, "route-tree.ts"), "utf8"))
     .not.toContain("NotesRouteImport");
 });
+
+test("Node can load the same Stack preset and tooling for Vite+ task planning", () => {
+  const result = spawnSync(
+    "node",
+    [
+      "--input-type=module",
+      "-e",
+      `
+    import {stack,stackTooling} from "@prinpo/stack/vite";
+    if(!stack({api:true}).length || !stackTooling().fmt.ignorePatterns.length) throw Error("missing preset");
+  `,
+    ],
+    { encoding: "utf8" },
+  );
+  expect(result.status, result.stderr).toBe(0);
+});

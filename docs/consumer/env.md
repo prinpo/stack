@@ -21,7 +21,7 @@ Stack integrates Varlock for schema-driven configuration, typed access, static b
 | `@prinpo/stack/env/vite`     | `varlockVitePlugin` and `VarlockVitePluginOptions` for custom browser tooling              |
 | `@prinpo/stack/env/defaults` | Stack's owned environment schema asset; normally included automatically                    |
 
-Prefer a local generated `ENV` accessor for application settings. Generated modules retain Varlock's native `varlock/env` import; application code imports the generated module. Stack owns the compatible Varlock version; optional provider plugins and their authentication setup belong to the application.
+Prefer a local generated `ENV` accessor for application settings. With `exposeEnv=local`, Stack generates a typed module that imports the native proxy through `@prinpo/stack/env`. Application code imports the generated module. Stack supplies Varlock, including in isolated installs and standalone builds. Optional provider plugins and their authentication setup belong to the application. [Regenerate 0.1.2 accessors](migration-0.1.2.md#regenerate-environment-accessors) before removing a direct Varlock dependency.
 
 ## Schemas, values, and typed access
 
@@ -86,13 +86,16 @@ The loaded module exports a native Elysia instance named `app`. Environment vali
 
 Stack owns these declarations and validation; set their values without redeclaring their schemas:
 
-| Setting                    | Default       | Constraint                                                      |
-| -------------------------- | ------------- | --------------------------------------------------------------- |
-| `HOST`                     | `127.0.0.1`   | Server bind host                                                |
-| `PORT`                     | `3000`        | Integer from 1 through 65535                                    |
-| `NODE_ENV`                 | `development` | `development`, `test`, or `production`                          |
-| `APP_ENV`                  | `NODE_ENV`    | Deployment-profile string                                       |
-| `JOBS_SHUTDOWN_TIMEOUT_MS` | `30000`       | Jobs drain grace period, integer 0–2147483647; 0 skips draining |
+| Setting                    | Default                  | Constraint                                                           |
+| -------------------------- | ------------------------ | -------------------------------------------------------------------- |
+| `HOST`                     | `127.0.0.1`              | Server bind host                                                     |
+| `PORT`                     | `3000`                   | Integer from 1 through 65535                                         |
+| `NODE_ENV`                 | `development`            | `development`, `test`, or `production`                               |
+| `APP_ORIGIN`               | Automatic in development | Optional HTTP(S) origin without path, credentials, query or fragment |
+| `APP_ENV`                  | `NODE_ENV`               | Deployment-profile string                                            |
+| `JOBS_SHUTDOWN_TIMEOUT_MS` | `30000`                  | Jobs drain grace period, integer 0–2147483647; 0 skips draining      |
+
+Use `ENV.APP_ORIGIN` from the generated server accessor to build absolute links. With Portless the public URL overrides values in profile files. Otherwise development uses the configured Vite origin for full-stack apps or the backend listener for an API when no explicit value is set. A process override takes precedence. The inferred fallback is available after server initialization. Do not rely on that fallback in schema expressions or pre-start scripts. Set `APP_ORIGIN` explicitly in production, preview or behind a custom proxy when the application needs it. In browser code use `window.location.origin` or relative paths. Remove any application schema declaration for this key, keep explicit values in profile files as needed, and regenerate server types.
 
 For container port exposure, choose `HOST=0.0.0.0` where appropriate. `stack dev` sets development mode. `build`, `preview`, `start`, and `worker` set production mode. The CLI selects the Varlock profile from `--env`, then inherited `APP_ENV`, then the command default. Preview defaults to the **development** profile, so a local build uses development settings with production serving, logging, and migration behavior. Use `stack preview --env preview` to select `.env.preview` for both HTTP and workers. See [the command profile table](cli.md#lifecycle-and-profiles).
 

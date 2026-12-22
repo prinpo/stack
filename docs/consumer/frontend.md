@@ -31,11 +31,12 @@ import { defineConfig } from "vite-plus";
 
 export default defineConfig({
   plugins: [stack({ api: true })],
-  server: { port: 5173, strictPort: true },
 });
 ```
 
 `stack()` combines React tooling, file-route generation, route code splitting, React/React DOM deduplication, environment integration, and development browser logging. Add this preset once. Omit `api` for a frontend-only app; database, Query, and auth are separately selected capabilities.
+
+This static import works in Node-based Vite+ task planning and Bun app commands. For [Portless](development.md#named-urls-with-portless), use relative browser requests and leave listener selection to Stack. With `api: true`, each full-stack app targets its own private backend. An explicit `api.target` still takes precedence. For shared UI edits, [export source from a workspace package](monorepo.md#share-a-source-package).
 
 `StackOptions` exposes:
 

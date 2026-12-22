@@ -1,7 +1,18 @@
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { chmod, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  cp,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { createServer } from "node:net";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, expect, test } from "vite-plus/test";
 
@@ -24,17 +35,26 @@ afterEach(async () => {
 async function project(files: Record<string, string> = {}) {
   const cwd = await createTestDirectory("cli");
   directories.push(cwd);
+  await writeFiles(cwd, files);
+  return cwd;
+}
+
+async function writeFiles(cwd: string, files: Record<string, string>) {
   for (const [path, content] of Object.entries(files)) {
     await mkdir(join(cwd, path, ".."), { recursive: true });
     await writeFile(join(cwd, path), content);
   }
-  return cwd;
 }
 
 function cliEnvironment(overrides: NodeJS.ProcessEnv = {}) {
   const env: NodeJS.ProcessEnv = { ...process.env, VARLOCK_TELEMETRY_DISABLED: "1", NO_COLOR: "1" };
   for (const key of Object.keys(env)) {
-    if (/^(?:_+VARLOCK|NODE_ENV$|APP_ENV$|HOST$|PORT$|LOG_DIR$|CLI_)/.test(key)) delete env[key];
+    if (
+      /^(?:_+VARLOCK|NODE_ENV$|APP_ORIGIN$|APP_ENV$|HOST$|PORT$|PORTLESS_URL$|LOG_DIR$|CLI_)/.test(
+        key,
+      )
+    )
+      delete env[key];
   }
   return { ...env, ...overrides };
 }
@@ -550,6 +570,165 @@ test("client compilation uses APP_ENV independently of Vite mode and stays on Bu
   expect(source).not.toContain("wrong-profile");
 });
 
+test("Portless routes two fullstack workspaces to independent frontends and private APIs", async () => {
+  const root = await project({
+    "package.json": '{"private":true,"workspaces":["apps/*","packages/*"]}',
+    "packages/ui/package.json": '{"name":"@shop/ui","type":"module","exports":"./src/title.ts"}',
+    "packages/ui/src/title.ts":
+      'export const title = "initial"; if (import.meta.hot) import.meta.hot.accept();',
+  });
+  await mkdir(join(root, "node_modules/@shop"), { recursive: true });
+  await symlink("../../packages/ui", join(root, "node_modules/@shop/ui"));
+  const sharedPort = await freePort();
+  async function workspace(name: string) {
+    const cwd = join(root, "apps", name);
+    await writeFiles(cwd, {
+      "package.json": JSON.stringify({
+        name,
+        type: "module",
+        dependencies: { "@shop/ui": "workspace:*" },
+      }),
+      "src/main.ts": 'import {title} from "@shop/ui"; document.title=title',
+      "src/index.html": `<html><head></head><body>${name}</body></html>`,
+      "src/routes/__root.tsx":
+        'import { createRootRoute } from "@prinpo/stack/react"; export const Route = createRootRoute();',
+      "vite.config.ts": `import { stack } from "@prinpo/stack/vite"; export default { plugins: [stack({ api: true })], server: { port: ${sharedPort} } };`,
+      "src/server/index.ts":
+        'import { startServer } from "@prinpo/stack/server"; await startServer(() => import("./app"));',
+      "src/server/app.ts": `import { Elysia } from "@prinpo/stack/server"; import { ENV } from "@prinpo/stack/env";
+        export const app = new Elysia().get("/api/health", () => ({ name: "${name}", port: ENV.PORT, url: ENV.APP_ORIGIN, revision: ENV.CLI_REVISION }));`,
+      "env/server/.env.schema": "# @public @dynamic\nCLI_REVISION=first\n",
+      "env/server/.env.development": `PORT=${sharedPort}\n`,
+    });
+    const port = await freePort();
+    const url = `https://${name}.localhost`;
+    const origin = `http://127.0.0.1:${port}`;
+    return { cwd, name, port, url, origin };
+  }
+  const apps = [await workspace("shop"), await workspace("admin")];
+  const running = apps.map(({ cwd, port, url }) =>
+    launch(cwd, ["dev"], {
+      HOST: "127.0.0.1",
+      PORT: String(port),
+      PORTLESS_URL: url,
+    }),
+  );
+  const output = () => running.map((app) => app.output()).join("\n");
+  const health = (origin: string) =>
+    fetch(origin + "/api/health")
+      .then((response) => response.json())
+      .catch(output);
+  const ports = new Set(apps.map(({ port }) => port));
+  for (const { origin, name, url } of apps) {
+    await expect
+      .poll(() => health(origin), { timeout: 10_000 })
+      .toMatchObject({
+        name,
+        url,
+        port: expect.any(Number),
+        revision: "first",
+      });
+    const html = await fetch(origin).then((response) => response.text());
+    expect(html).toContain(`<body>${name}</body>`);
+    expect(html).toContain("/@vite/client");
+    const api = await health(origin);
+    expect(ports.has(api.port)).toBe(false);
+    ports.add(api.port);
+    expect(await health(`http://127.0.0.1:${api.port}`)).toEqual(api);
+  }
+
+  const [shop, admin] = apps;
+  // Both Vite servers must watch the linked source and broadcast an actual update.
+  const sockets = [];
+  try {
+    const updates = [];
+    for (const { origin } of apps) {
+      const read = async (path: string) => (await fetch(origin + path)).text();
+      const client = await read("/@vite/client");
+      const token = client.match(/const wsToken = "([^"]+)"/)?.[1];
+      const ws = new WebSocket(origin.replace("http:", "ws:") + "/?token=" + token, "vite-hmr");
+      sockets.push(ws);
+      const messages: string[] = [];
+      ws.onmessage = (event) => messages.push(event.data);
+      await expect.poll(() => messages.join(" ")).toContain("connected");
+      const main = await read("/main.ts");
+      const path = main.match(/"([^"]+title.ts[^"]*)"/)?.[1];
+      expect(path, main).toBeDefined();
+      expect(await read(path!)).toContain("initial");
+      updates.push(messages);
+    }
+    await writeFile(
+      join(root, "packages/ui/src/title.ts"),
+      'export const title = "updated"; if (import.meta.hot) import.meta.hot.accept();',
+    );
+    for (const messages of updates)
+      await expect
+        .poll(() => messages.join(" "), { timeout: 5000 })
+        .toMatch(/js-update.*title\.ts/);
+    expect(output()).not.toContain("restarting servers");
+  } finally {
+    for (const ws of sockets) ws.close();
+  }
+  const before = await health(shop.origin);
+  await writeFile(join(shop.cwd, "env/server/.env.development"), "CLI_REVISION=second\n");
+  await expect
+    .poll(() => health(shop.origin), { timeout: 10_000 })
+    .toEqual({ ...before, revision: "second" });
+  expect(await health(admin.origin)).toMatchObject({ name: "admin", revision: "first" });
+  running[0].child.kill("SIGTERM");
+  await once(running[0].child, "exit");
+  await expect(fetch(shop.origin)).rejects.toThrow();
+  await expect(fetch(`http://127.0.0.1:${before.port}/api/health`)).rejects.toThrow();
+  expect(await health(admin.origin)).toMatchObject({ name: "admin", revision: "first" });
+}, 30_000);
+
+test("Portless keeps the frontend listener separate from a standalone API configured in env/server", async () => {
+  const apiPort = await freePort();
+  const api = await project({
+    "src/server/index.ts":
+      'import { startServer } from "@prinpo/stack/server"; await startServer(() => import("./app"));',
+    "src/server/app.ts":
+      'import { Elysia } from "@prinpo/stack/server"; export const app = new Elysia().get("/api/check", () => "standalone API");',
+  });
+  const uiPort = await freePort();
+  const ui = await project({
+    "src/index.html": "<html><head></head><body>standalone UI</body></html>",
+    "src/routes/__root.tsx":
+      'import { createRootRoute } from "@prinpo/stack/react"; export const Route = createRootRoute();',
+    "env/server/.env.development": `PORT=${apiPort}\n`,
+    "vite.config.ts": `import { stack } from "@prinpo/stack/vite";
+      export default { plugins: [stack({api:true}), {
+        name: "guard-against-self-proxy",
+        configureServer(server) {
+          server.middlewares.use((req,res,next) => {
+            if (req.url === "/api/check" && req.headers.host === "127.0.0.1:${uiPort}") res.end("loop");
+            else next();
+          });
+        },
+      }], server: {port: 5173} };`,
+  });
+  const backend = launch(api, ["dev"], {
+    PORTLESS_URL: "https://api.localhost",
+    PORT: String(apiPort),
+    HOST: "127.0.0.1",
+  });
+  const frontend = launch(ui, ["dev"], {
+    PORTLESS_URL: "https://ui.localhost",
+    PORT: String(uiPort),
+    HOST: "127.0.0.1",
+  });
+  async function get(port: number, path: string) {
+    return fetch(`http://127.0.0.1:${port}${path}`, { headers: { Host: "ui.localhost" } })
+      .then((res) => res.text())
+      .catch(() => backend.output() + frontend.output());
+  }
+  await expect.poll(() => get(apiPort, "/api/check"), { timeout: 10_000 }).toBe("standalone API");
+  await expect.poll(() => get(uiPort, "/"), { timeout: 10_000 }).toContain("standalone UI");
+  expect(await get(uiPort, "/api/check")).toBe("standalone API");
+  expect(frontend.output()).toContain("https://ui.localhost");
+  expect(backend.output()).toContain("https://api.localhost");
+}, 25_000);
+
 test("development restarts frontend and backend on server env changes and cleans up both on termination", async () => {
   const backendPort = await freePort();
   const frontendPort = await freePort();
@@ -562,7 +741,7 @@ test("development restarts frontend and backend on server env changes and cleans
     "src/server/index.ts":
       'import { startServer } from "@prinpo/stack/server"; await startServer(() => import("./app"));',
     "src/server/app.ts":
-      'import { Elysia } from "@prinpo/stack/server"; import { ENV } from "@prinpo/stack/env"; export const app = new Elysia().get("/api/health", () => ({ pid: process.pid, value: ENV.CLI_VALUE }));',
+      'import { Elysia } from "@prinpo/stack/server"; import { ENV } from "@prinpo/stack/env"; export const app = new Elysia().get("/api/health", () => ({ pid: process.pid, origin: ENV.APP_ORIGIN, value: ENV.CLI_VALUE }));',
     "env/server/.env.schema":
       "# @redact=false @preventLeaks=false\n# ---\n# @public @dynamic\nCLI_VALUE=\n",
     "env/server/.env.development": `PORT=${backendPort}\nCLI_VALUE=first\n`,
@@ -580,6 +759,7 @@ test("development restarts frontend and backend on server env changes and cleans
     .poll(async () => (await health())?.value ?? app.output(), { timeout: 10_000 })
     .toBe("first");
   const before = await health();
+  expect(before.origin).toBe(origin);
   expect(app.output()).toContain("[frontend]");
   expect(app.output()).toContain("[backend]");
   const frontendBefore = await (await fetch(origin + "/frontend-pid")).text();
@@ -675,6 +855,7 @@ test("server codegen includes Stack settings and stays stable across builds", as
   const before = await readFile(join(cwd, "src/env-gen/server.ts"), "utf8");
   expect(before).toContain("APP_ENV: string");
   expect(before).toContain("HOST: string");
+  expect(before).not.toMatch(/^[ \t]+$/m);
   const built = run(cwd, ["build"]);
   expect(built.status, built.stderr).toBe(0);
   expect(await readFile(join(cwd, "src/env-gen/server.ts"), "utf8")).toBe(before);
@@ -848,4 +1029,193 @@ test("build names a relative runtime dependency outside the application", async 
   expect(result.status).toBe(1);
   expect(result.stderr).toContain("shared.ts");
   await expect(readFile(join(root, "app/dist/manifest.json"))).rejects.toThrow();
+});
+
+test("workspace doctor distinguishes apps and shared packages and reports conflicting names", async () => {
+  const root = await project({
+    "package.json": '{"workspaces":["apps/*","packages/*"]}',
+    "apps/api/package.json":
+      '{"name":"api","dependencies":{"@prinpo/stack":"catalog:","lib":"workspace:*"},"scripts":{"dev":"portless api stack dev"}}',
+    "apps/api/src/server/index.ts": "",
+    "apps/api/bunfig.toml": "env = false",
+    "apps/ui/package.json":
+      '{"name":"ui","dependencies":{"@prinpo/stack":"catalog:"},"scripts":{"dev":"portless --name api stack dev"}}',
+    "apps/ui/src/index.html": "",
+    "packages/lib/package.json": '{"name":"lib","dependencies":{"@prinpo/stack":"catalog:"}}',
+    "apps/unrelated/package.json": '{"name":"other"}',
+  });
+  const result = run(root, ["doctor", "--workspace", "--json"]);
+  expect(result.status).toBe(1);
+  const report = JSON.parse(result.stdout);
+  expect(report.applications.map((app: { name: string }) => app.name)).toEqual(["api", "ui"]);
+  expect(report.packages).toContain("lib");
+  expect(report.issues.join(" ")).toMatch(/duplicate portless/i);
+  expect(report.issues.join(" ")).toContain("bunfig.toml");
+});
+
+test("development reloads backend and worker for transitive workspace edits only", async () => {
+  const root = await project({
+    "package.json": '{"workspaces":["apps/*","packages/*"]}',
+    "apps/shop/package.json":
+      '{"name":"shop","dependencies":{"contract":"workspace:*","ui":"workspace:*"}}',
+    "apps/shop/src/server/index.ts":
+      'import {value} from "contract"; console.log("backend-"+value); setInterval(()=>{},1000)',
+    "apps/shop/src/server/worker.ts":
+      'import {value} from "contract"; console.log("worker-"+value); setInterval(()=>{},1000)',
+    "packages/contract/package.json":
+      '{"name":"contract","exports":"./index.ts","dependencies":{"shared":"workspace:*"}}',
+    "packages/contract/index.ts": 'export {value} from "shared"',
+    "packages/shared/package.json": '{"name":"shared","exports":"./index.ts"}',
+    "packages/shared/index.ts": 'export const value="one"',
+    "packages/ui/package.json": '{"name":"ui"}',
+    "packages/ui/index.ts": "export const ui=1",
+  });
+  await mkdir(join(root, "node_modules"));
+  for (const name of ["contract", "shared", "ui"])
+    await symlink("../packages/" + name, join(root, "node_modules", name));
+  const app = launch(join(root, "apps/shop"), ["dev"], {});
+  await expect.poll(app.output).toContain("worker-one");
+  await writeFile(join(root, "packages/ui/index.ts"), "export const ui=2");
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  expect(app.output()).not.toContain("restarting");
+  await writeFile(join(root, "packages/shared/index.ts"), 'export const value="two"');
+  await expect.poll(app.output, { timeout: 3000 }).toContain("worker-two");
+  await expect.poll(app.output).toContain("backend-two");
+}, 15000);
+
+test("standalone build runs after relocation with workspace dependencies and no dotenv values", async () => {
+  const root = await project({
+    "package.json": '{"workspaces":["apps/*","packages/*"]}',
+    "apps/api/package.json":
+      '{"name":"api","dependencies":{"@prinpo/stack":"catalog:","lib":"workspace:*"}}',
+    "apps/api/src/server/index.ts": `import { value } from "lib";
+      import {Elysia} from "@prinpo/stack/server";
+      import {loadServerEnv} from "@prinpo/stack/env/server";
+      new Elysia();
+      await loadServerEnv();
+      const { ENV } = await import("../env-gen/server");
+      console.log(value, ENV.NODE_ENV, ENV.APP_ORIGIN);`,
+    "apps/api/env/server/.env.schema":
+      "# @generateTsTypes(path=../../src/env-gen/server.ts, exposeEnv=local, icons=false)\n# ---\n# @dynamic @optional\nPRIVATE_TOKEN=\n",
+    "apps/api/env/server/.env.production": "PRIVATE_TOKEN=private",
+    "packages/lib/package.json":
+      '{"name":"lib","exports":"./runtime/index.ts","peerDependencies":{"helper":"*"}}',
+    "packages/lib/runtime/index.ts": 'export {value} from "helper"',
+    "packages/lib/runtime/.env.local": "SECRET=private",
+    "packages/helper/package.json": '{"name":"helper","main":"./index.ts"}',
+    "packages/helper/index.ts": 'export const value="relocated"',
+  });
+  const dir = join(root, "apps/api");
+  await mkdir(join(root, "node_modules"));
+  await symlink("../packages/lib", join(root, "node_modules/lib"));
+  await symlink("../packages/helper", join(root, "node_modules/helper"));
+  const build = run(dir, ["build", "--standalone"]);
+  expect(build.status, build.stderr).toBe(0);
+  const target = await mkdtemp(join(tmpdir(), "stack-deploy-"));
+  directories.push(target);
+  await cp(join(dir, "dist/standalone"), target, { recursive: true, verbatimSymlinks: true });
+  await rm(root, { recursive: true, force: true });
+  await expect(readFile(join(target, "node_modules/lib/runtime/.env.local"))).rejects.toThrow();
+  await expect(readFile(join(target, "env/server/.env.production"))).rejects.toThrow();
+  const result = spawnSync("bun", ["run", "start"], {
+    cwd: target,
+    encoding: "utf8",
+    env: cliEnvironment({ APP_ORIGIN: "https://relocated.example" }),
+  });
+  expect(result.status, result.stderr).toBe(0);
+  expect(result.stdout).toContain("relocated production https://relocated.example");
+}, 60000);
+
+test("workspace doctor reports conflicting listeners while skipping excluded apps and resolvers", async () => {
+  const root = await project({
+    "package.json": JSON.stringify({
+      workspaces: { packages: ["apps/*", "!apps/skip"], catalog: { "@prinpo/stack": version } },
+    }),
+    "apps/one/package.json":
+      '{"name":"one","dependencies":{"@prinpo/stack":"catalog:"},"scripts":{"dev":"stack dev"}}',
+    "apps/one/src/server/index.ts": "",
+    "apps/one/env/server/.env.schema": "TOKEN=exec(`touch resolved`)\n",
+    "apps/one/env/server/.env.development": "PORT=4200\n",
+    "apps/one/bunfig.toml": "env = false",
+    "apps/two/package.json":
+      '{"name":"two","dependencies":{"@prinpo/stack":"catalog:"},"scripts":{"dev":"stack dev"}}',
+    "apps/two/src/index.html": "",
+    "apps/two/vite.config.ts": "export default {server:{port:4200}};",
+    "apps/two/bunfig.toml": "env = false",
+    "apps/skip/package.json": '{"name":"skip","dependencies":{"@prinpo/stack":"catalog:"}}',
+    "apps/skip/src/server/index.ts": "",
+  });
+  const result = run(join(root, "apps/one"), ["doctor", "--workspace", "--json"]);
+  expect(result.status).toBe(1);
+  const report = JSON.parse(result.stdout);
+  expect(report.applications).toHaveLength(2);
+  expect(report.issues).toEqual(["Duplicate port 4200: one backend, two frontend"]);
+  await expect(readFile(join(root, "apps/one/resolved"))).rejects.toThrow();
+});
+
+test.each(["codegen", "load", "run"])(
+  "env %s exposes the Stack runtime before a generated accessor is consumed",
+  async (op) => {
+    const path = "src/env-gen/nested/settings.ts";
+    const cwd = await project({
+      "env/server/.env.schema":
+        "# @redact=false @preventLeaks=false\n# @generateTsTypes(path=../../src/env-gen/nested/settings.ts, exposeEnv=local, icons=false)\n# ---\n# @public\nTITLE=demo\n",
+      "inspect.ts": `console.log(JSON.stringify({source: await Bun.file("${path}").text(),args:process.argv.slice(2)}));process.exit(7);`,
+    });
+    const result = run(cwd, [
+      "env",
+      op,
+      "--server",
+      ...(op === "run" ? ["--", "bun", "--no-env-file", "inspect.ts", "two words", "--help"] : []),
+    ]);
+    expect(result.status, result.stderr).toBe(op === "run" ? 7 : 0);
+    const output = await readFile(join(cwd, path), "utf8");
+    expect(output).toContain("@prinpo/stack/env");
+    if (op === "run")
+      expect(JSON.parse(result.stdout)).toEqual({ source: output, args: ["two words", "--help"] });
+  },
+);
+
+test("only explicit server codegen migrates a disabled 0.1.2 accessor", async () => {
+  const path = "src/env-gen/server.ts";
+  const previous = "// THIS IS AN AUTOGENERATED FILE\nimport { ENV as _ENV } from 'varlock/env';\n";
+  const cwd = await project({
+    [path]: previous,
+    "env/server/.env.schema":
+      "# @generateTsTypes(path=../../src/env-gen/server.ts, exposeEnv=local, auto=false)\n# ---\n# @public\nTITLE=demo\n",
+    "env/client/.env.schema":
+      "# @generateTsTypes(path=../../src/env-gen/client.ts, exposeEnv=local)\n# ---\n# @public\nNAME=client\n",
+  });
+  for (const args of [
+    ["load", "--server"],
+    ["codegen", "--client"],
+  ]) {
+    const result = run(cwd, ["env", ...args]);
+    expect(result.status, result.stderr).toBe(0);
+    expect(await readFile(join(cwd, path), "utf8")).toBe(previous);
+  }
+  const generated = run(cwd, ["env", "codegen", "--server"]);
+  expect(generated.status, generated.stderr).toBe(0);
+  expect(await readFile(join(cwd, path), "utf8")).toContain("@prinpo/stack/env");
+});
+
+test("legacy TypeScript generators also resolve local accessors through Stack", async () => {
+  const cwd = await project({
+    "env/server/.env.schema":
+      "# @generateTypes(lang=ts, path=../../src/env-gen/server.ts, exposeEnv=local)\n# ---\n# @public\nTITLE=demo\n",
+  });
+  const result = run(cwd, ["env", "codegen", "--server"]);
+  expect(result.status, result.stderr).toBe(0);
+  expect(await readFile(join(cwd, "src/env-gen/server.ts"), "utf8")).toContain("@prinpo/stack/env");
+});
+
+test("failed environment resolution preserves the failure and the generated import", async () => {
+  const cwd = await project({
+    "env/server/.env.schema":
+      "# @generateTsTypes(path=../../src/env-gen/server.ts, exposeEnv=local)\n# ---\n# @required @sensitive\nSTACK_MISSING_TEST_VALUE=\n",
+  });
+  const result = run(cwd, ["env", "load", "--server"]);
+  expect(result.status).not.toBe(0);
+  expect(result.stdout + result.stderr).toContain("STACK_MISSING_TEST_VALUE");
+  expect(await readFile(join(cwd, "src/env-gen/server.ts"), "utf8")).toContain("@prinpo/stack/env");
 });

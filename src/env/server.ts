@@ -1,9 +1,9 @@
-import { existsSync, statSync } from "node:fs";
-import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
 import { type SerializedEnvGraph, internal } from "varlock";
 
-import { generatedEnvDirectory } from "../project-layout";
 import { injectedEnvironment, matchesEnvironment, originalEnvironment } from "./environment";
+import { type Graph, generateEnvFiles, graphAt, preflightCodegen } from "./graph";
 import { serverEnvPaths } from "./paths";
 
 export interface ServerEnvOptions {
@@ -13,69 +13,12 @@ export interface ServerEnvOptions {
   client?: string | false;
 }
 
-type Graph = Awaited<ReturnType<typeof internal.loadEnvGraph>>;
 const connectionKeys = ["HOST", "PORT", "NODE_ENV", "APP_ENV"];
-
-async function graphAt(
-  paths: string[],
-  values: NodeJS.ProcessEnv,
-  profile?: string,
-  root = process.cwd(),
-) {
-  const selected = profile ?? values.APP_ENV ?? values.NODE_ENV ?? "development";
-  const entry = paths[paths.length - 1];
-  const graph = await internal.loadEnvGraph({
-    basePath: statSync(entry).isDirectory() ? entry : dirname(entry),
-    entryFilePaths: paths,
-    overrideValues: profile ? { ...values, APP_ENV: profile } : values,
-    processEnvOverride: values,
-    currentEnvFallback: selected,
-  });
-  internal.checkForSchemaErrors(graph);
-  validateCodegenPaths(graph, root);
-  return graph;
-}
-
-/** Inspect literal generator arguments without resolving environment values or writing files. */
-function validateCodegenPaths(graph: Graph, root: string) {
-  const allowed = resolve(root, generatedEnvDirectory);
-  for (const name of Object.keys(graph.codeGeneratorsRegistry)) {
-    for (const decorator of graph.getRootDecFns(name)) {
-      const args = decorator.decValueResolver?.objArgs;
-      if (decorator.dataSource.isImport) {
-        const imported = args?.executeWhenImported;
-        if (imported && !imported.isStatic)
-          throw new Error("Environment code generation settings must be literal.");
-        if (!imported?.staticValue) continue;
-      }
-      const path = args?.path;
-      if (!path?.isStatic || typeof path.staticValue !== "string")
-        throw new Error(
-          `Environment code generation path must be a literal file inside ${generatedEnvDirectory}/.`,
-        );
-      const source = decorator.dataSource;
-      const sourceDir =
-        "fullPath" in source && typeof source.fullPath === "string"
-          ? dirname(source.fullPath)
-          : process.cwd();
-      const output = resolve(sourceDir, path.staticValue);
-      const destination = relative(allowed, output);
-      if (
-        !destination ||
-        destination === ".." ||
-        destination.startsWith(`..${sep}`) ||
-        isAbsolute(destination)
-      )
-        throw new Error(
-          `Generated environment files must be inside ${generatedEnvDirectory}/. Update @${name}(path=...) before continuing.`,
-        );
-    }
-  }
-}
+const serverKeys = [...connectionKeys, "APP_ORIGIN"];
 
 /** Preflight native CLI operations before they may run automatic code generation. */
 export async function validateEnvCodegenPaths(paths: string[], profile?: string) {
-  await graphAt(paths, originalEnvironment(), profile);
+  await preflightCodegen(paths, profile);
 }
 
 function connection(graph: SerializedEnvGraph) {
@@ -202,7 +145,7 @@ async function initializeServerEnv(options: ServerEnvOptions) {
   const graph = await graphAt(serverEnvPaths(options), runtimeValues, profile);
   // Native varlock run already resolved providers. Reuse its application values;
   // resolve Stack's connection settings separately with their owned validation.
-  await graph.resolveEnvValues(connectionKeys);
+  await graph.resolveEnvValues(serverKeys);
   internal.checkForConfigErrors(graph);
   const selected = connection(graph.getSerializedGraph());
   const reuse = injected && matchesEnvironment(injected, selected.mode, selected.profile);
@@ -212,9 +155,25 @@ async function initializeServerEnv(options: ServerEnvOptions) {
   if (reuse)
     server.config = {
       ...injected.config,
-      ...Object.fromEntries(connectionKeys.map((key) => [key, server.config[key]])),
+      ...Object.fromEntries(serverKeys.map((key) => [key, server.config[key]])),
     };
   const settings = connection(server);
+  const origin = server.config.APP_ORIGIN;
+  if (!origin.value && settings.mode === "development") {
+    const host = ["0.0.0.0", "::"].includes(settings.host) ? "127.0.0.1" : settings.host;
+    const url = new URL("http://localhost");
+    url.hostname = host.includes(":") && !host.startsWith("[") ? "[" + host + "]" : host;
+    url.port = String(settings.port);
+    origin.value = origin.envStr = runtimeValues._STACK_FRONTEND_ORIGIN ?? url.origin;
+  }
+  if (origin.value) {
+    const url = new URL(String(origin.value));
+    if (!["https:", "http:"].includes(url.protocol) || url.href !== url.origin + "/")
+      throw new Error(
+        "APP_ORIGIN must be an HTTP(S) origin without a path, credentials, query or fragment.",
+      );
+    origin.value = origin.envStr = url.origin;
+  }
   const clientPath =
     options.client === false || settings.mode !== "production"
       ? undefined
@@ -289,6 +248,24 @@ export async function loadStaticEnv(
   }
   await graph.resolveEnvValues(keys);
   internal.checkForConfigErrors(graph);
-  await graph.runCodeGeneratorsIfNeeded();
+  await generateEnvFiles(graph);
   return graph.getSerializedGraph();
+}
+
+/** Resolve one allow-list without loading unrelated application credentials. */
+export async function selectedServerValues(keys: string[], values: NodeJS.ProcessEnv) {
+  if (!keys.length) return {};
+  const graph = await graphAt(serverEnvPaths(), values, values.APP_ENV);
+  for (const key of keys)
+    if (!Object.hasOwn(graph.configSchema, key))
+      throw new Error(`Unknown devEnv server variable: ${key}`);
+  await graph.resolveEnvValues(keys);
+  internal.checkForConfigErrors(graph);
+  const { config } = graph.getSerializedGraph();
+  return Object.fromEntries(
+    keys.map((key) => {
+      const { envStr, value } = config[key];
+      return [key, envStr ?? (value == null ? undefined : String(value))];
+    }),
+  );
 }

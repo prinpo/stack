@@ -3,7 +3,7 @@
 // 🛑 🛑 🛑 🛑 🛑 🛑 🛑 🛑 🛑 🛑 🛑 🛑 🛑 🛑 🛑 🛑 🛑 🛑 🛑 🛑 🛑 🛑
 /* eslint-disable */
 // @ts-nocheck
-import { ENV as _ENV } from 'varlock/env';
+import { ENV as _ENV } from '@prinpo/stack/env';
 
 export type CoercedEnvSchema = {
   /**
@@ -11,13 +11,13 @@ export type CoercedEnvSchema = {
    * Replaced in the browser bundle at build time.  
    */
   CLIENT_PUBLIC_STATIC: string;
-  
+
   /**
    * **CLIENT_PUBLIC_DYNAMIC**  
    * Displayed by the browser, resolved when this deployment starts.  
    */
   CLIENT_PUBLIC_DYNAMIC: string;
-  
+
 };
 
 type _CoercedEnvSchema_c180b355 = CoercedEnvSchema;

@@ -1,6 +1,20 @@
 import { readFile, stat } from "node:fs/promises";
-import { dirname, relative, resolve, sep } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { z } from "zod";
+
+/** Extract the configuration example from the documentation installed with this release. */
+export async function documentedExample(
+  packageRoot: string,
+  file: string,
+  heading: string,
+  language: string,
+) {
+  const markdown = await readFile(join(packageRoot, "docs", "consumer", file), "utf8");
+  const section = markdown.split(`## ${heading}\n`)[1]?.split("\n## ")[0];
+  const example = section?.split(`\`\`\`${language}\n`)[1]?.split("\n```")[0];
+  if (!example) throw new Error(`Missing documented ${heading} example in ${file}`);
+  return example;
+}
 
 const metadataSchema = z.object({
   title: z.string().min(1),

@@ -16,6 +16,8 @@ import { varlockVitePlugin } from "./env/vite";
 import { viteProjectRoot } from "./project-layout";
 import { routerGenerator } from "./router-generator";
 
+export { stackTooling, stackImports } from "./vite-tooling";
+
 export interface StackOptions {
   /** Omit for a frontend-only app. Paths are forwarded without rewriting. */
   api?: true | { target?: string; prefix?: string; serverEnv?: string };
@@ -92,10 +94,13 @@ export function stack(options: StackOptions = {}): PluginOption[] {
             alias: [
               {
                 find: /^@tanstack\/react-router$/,
-                replacement: Bun.resolveSync(
-                  "@tanstack/react-router",
-                  dirname(fileURLToPath(import.meta.url)),
-                ),
+                replacement:
+                  typeof Bun === "undefined"
+                    ? fileURLToPath(import.meta.resolve("@tanstack/react-router"))
+                    : Bun.resolveSync(
+                        "@tanstack/react-router",
+                        dirname(fileURLToPath(import.meta.url)),
+                      ),
               },
             ],
           },
