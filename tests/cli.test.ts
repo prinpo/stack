@@ -1219,3 +1219,110 @@ test("failed environment resolution preserves the failure and the generated impo
   expect(result.stdout + result.stderr).toContain("STACK_MISSING_TEST_VALUE");
   expect(await readFile(join(cwd, "src/env-gen/server.ts"), "utf8")).toContain("@prinpo/stack/env");
 });
+
+test("workspace doctor predicts the same React type conflict as init without blaming a backend", async () => {
+  const root = await project({
+    "package.json": JSON.stringify({
+      workspaces: ["apps/*"],
+      catalog: { "@types/react": "19.3.0" },
+    }),
+    "apps/api/package.json": JSON.stringify({
+      name: "api",
+      dependencies: { "@prinpo/stack": version },
+    }),
+    "apps/api/src/server/index.ts": "",
+    "apps/api/bunfig.toml": "env = false",
+  });
+  const result = run(join(root, "apps/api"), ["doctor", "--workspace", "--json"]);
+  const report = JSON.parse(result.stdout);
+  const init = run(root, ["init", "apps/example", "--fullstack", "--portless", "--no-editor"]);
+  expect(init.status).toBe(1);
+  expect(init.stderr).toContain("Incompatible workspace version for @types/react: 19.3.0.");
+  expect(await readdir(join(root, "apps"))).toEqual(["api"]);
+  expect(result.status).toBe(1);
+  expect(report.applications[0].dependencyIssues).toEqual([]);
+  expect(report.starterIssues.backend).toEqual([]);
+  expect(report.starterIssues.frontend).toEqual(report.starterIssues.fullstack);
+  expect(report.starterIssues.fullstack).toHaveLength(1);
+  const [issue] = report.starterIssues.fullstack;
+  expect(issue).toContain("Stack expects 19.3.3.");
+  expect(init.stderr).toContain(issue);
+  expect(report.issues).toEqual([`init --frontend, --fullstack: ${issue}`]);
+  const plain = run(root, ["doctor", "--workspace"]);
+  expect(plain.status).toBe(1);
+  expect(plain.stderr).toContain(report.issues[0]);
+});
+
+test("workspace doctor checks all declared tools independently of starter compatibility", async () => {
+  const root = await project({
+    "package.json": JSON.stringify({
+      workspaces: ["apps/*"],
+      catalog: { "@types/bun": "^1.4.0", "react-dom": "^19.0.0" },
+      overrides: { "@types/bun": "catalog:" },
+    }),
+    "apps/shop/package.json": JSON.stringify({
+      name: "shop",
+      dependencies: {
+        "@prinpo/stack": "file:../stack.tgz",
+        react: "workspace:*",
+        "react-dom": "catalog:",
+      },
+      devDependencies: {
+        "@types/bun": "1.0.0",
+        "@types/node": "26.6.10",
+        "@types/react-dom": "18.0.0",
+        "@types/react": "catalog:",
+        typescript: "5.0.0",
+        "@tanstack/react-router": "0.1.0",
+      },
+    }),
+    "apps/react/package.json": '{"name":"react"}',
+    "apps/shop/src/index.html": "",
+    "apps/shop/bunfig.toml": "env = false",
+    "apps/shop/vite.config.ts": "export default {}",
+  });
+  const result = run(root, ["doctor", "--workspace", "--json"]);
+  expect(result.status).toBe(1);
+  const report = JSON.parse(result.stdout);
+  expect(report.starterIssues).toEqual({ frontend: [], backend: [], fullstack: [] });
+  const problems = report.applications[0].dependencyIssues;
+  expect(problems).toHaveLength(5);
+  for (const dep of [
+    "typescript",
+    "@types/node",
+    "@types/react",
+    "@types/react-dom",
+    "@tanstack/react-router",
+  ])
+    expect(problems).toContainEqual(expect.stringContaining(`expected ${dep} compatible`));
+  expect(problems).toContainEqual(expect.stringContaining("missing catalog entry"));
+  expect(report.issues).toEqual(problems.map((issue: string) => "shop: " + issue));
+});
+
+test("workspace doctor reports all catalog and override conflicts even before the first app", async () => {
+  const root = await project({
+    "package.json": JSON.stringify({
+      workspaces: {
+        packages: ["apps/*"],
+        catalog: {
+          typescript: "5.0.0",
+          "@tanstack/react-router": "0.1.0",
+          "@types/react-dom": "18.0.0",
+        },
+      },
+      overrides: { typescript: "catalog:", "@types/node": "catalog:", "@types/bun": "1.0.0" },
+    }),
+  });
+  const result = run(root, ["doctor", "--workspace", "--json"]);
+  expect(result.status).toBe(1);
+  const { issues, starterIssues } = JSON.parse(result.stdout);
+  expect(issues).toHaveLength(5);
+  expect(starterIssues.backend).toHaveLength(3);
+  expect(starterIssues.backend).toContain("Missing workspace catalog entry for @types/node.");
+  for (const dep of ["typescript", "@types/bun"])
+    expect(starterIssues.backend).toContainEqual(expect.stringContaining(`version for ${dep}:`));
+  expect(starterIssues.frontend).toEqual(starterIssues.fullstack);
+  expect(starterIssues.fullstack).toHaveLength(5);
+  for (const dep of ["@tanstack/react-router", "@types/react-dom"])
+    expect(starterIssues.fullstack).toContainEqual(expect.stringContaining(`version for ${dep}:`));
+});

@@ -1,16 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
-import { version } from "../../package.json";
-import { acceptsPin, bunVersionIssue } from "./init/dependencies";
-import toolchain from "./init/toolchain.json";
-import {
-  dependenciesOf,
-  manifestAt,
-  requirements,
-  workspaceMembers,
-  workspaceRoot,
-} from "./workspace";
+import { memberDependencyIssues, planStarter, workspacePolicy } from "./init/dependencies";
+import { dependenciesOf, requirements, workspaceMembers, workspaceRoot } from "./workspace";
 
 function textFile(path: string) {
   return existsSync(path) ? readFileSync(path, "utf8") : "";
@@ -24,13 +16,23 @@ export function workspaceDoctor(json: boolean) {
     name: string;
     path: string;
     portless?: string;
+    dependencyIssues: string[];
     report?: Record<string, { enabled: boolean }>;
   }[] = [];
   const packages = new Set<string>();
   const issues: string[] = [];
-  const root = manifestAt(workspace.root);
-  const bunIssue = bunVersionIssue(root);
-  if (bunIssue) issues.push(bunIssue);
+  const policy = workspacePolicy(workspace);
+  const starterIssues = {
+    frontend: planStarter("frontend", policy).issues,
+    backend: planStarter("backend", policy).issues,
+    fullstack: planStarter("fullstack", policy).issues,
+  };
+  for (const issue of new Set(Object.values(starterIssues).flat())) {
+    const flags = Object.entries(starterIssues)
+      .filter(([, errors]) => errors.includes(issue))
+      .map(([kind]) => "--" + kind);
+    issues.push(`init ${flags.join(", ")}: ${issue}`);
+  }
   const claims = new Map<string, string>();
   const claim = (key: string, name: string) => {
     const previous = claims.get(key);
@@ -43,26 +45,8 @@ export function workspaceDoctor(json: boolean) {
     claim("workspace package " + name, path);
     const deps = requirements(manifest);
     if (!deps["@prinpo/stack"]) continue;
-    for (const [dep, pin] of Object.entries({
-      "@prinpo/stack": version,
-      "vite-plus": toolchain["vite-plus"],
-      vite: toolchain.vite,
-      react: toolchain.react,
-      "react-dom": toolchain["react-dom"],
-    })) {
-      const declared = root.overrides?.[dep] ?? deps[dep];
-      const range = declared === "catalog:" ? workspace.catalog[dep] : declared;
-      if (
-        deps[dep] &&
-        (!range ||
-          (!acceptsPin(dep, pin, range) &&
-            !range.startsWith("file:") &&
-            !range.startsWith("workspace:")))
-      )
-        issues.push(
-          `${name}: expected ${dep} compatible with ${pin}, found ${range ?? "missing catalog entry"}`,
-        );
-    }
+    const dependencyIssues = memberDependencyIssues(deps, policy);
+    for (const issue of dependencyIssues) issues.push(`${name}: ${issue}`);
     const shared = dependenciesOf(member, members);
     for (const dep of shared) packages.add(dep.name);
     for (const pkg of [member, ...shared])
@@ -127,14 +111,19 @@ export function workspaceDoctor(json: boolean) {
         );
       }
     }
-    applications.push({ name, path, portless, report });
+    applications.push({ name, path, portless, dependencyIssues, report });
   }
   const libraries = [...packages]
     .filter((name) => !applications.some((app) => app.name === name))
     .sort();
   if (json)
     console.log(
-      JSON.stringify({ applications, packages: libraries, issues: [...new Set(issues)] }),
+      JSON.stringify({
+        applications,
+        packages: libraries,
+        starterIssues,
+        issues: [...new Set(issues)],
+      }),
     );
   else {
     for (const { name, report, portless } of applications)

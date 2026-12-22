@@ -12,7 +12,7 @@ const command = defineCommand({
     json: { type: "boolean", description: "Output JSON for agents" },
     workspace: {
       type: "boolean",
-      description: "Check Stack applications across the Bun workspace",
+      description: "Check Stack applications and starter dependencies in the Bun workspace",
     },
     "auth-config": { type: "string", description: "Custom auth config path" },
     "auth-schema": { type: "string", description: "Custom generated auth schema path" },

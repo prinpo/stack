@@ -33,6 +33,8 @@ Start with this root `package.json` or merge the relevant settings into the exis
 
 You can also put the exact `@prinpo/stack` release in the default catalog. In that case run the same release of the initializer. Keep Git, hooks, editor policy, dependency overrides and `bun.lock` at the root. Stack extends a root `tsconfig.base.json` or `tsconfig.json` when present. For shared lint and format rules see [Vite+ workspace configuration](application-patterns.md#new-project-setup).
 
+Run [workspace doctor](cli.md#structural-diagnosis-with-doctor) with the same Stack release you plan to use for initialization. Check `starterIssues.fullstack` before adding a full-stack app. For example, an incompatible `@types/react` catalog pin blocks both browser starters even when the only existing app is a backend. The backend starter remains available. Align the catalog with the expected version in the report and run `bun install` at the root.
+
 ## Start two full-stack apps
 
 Install [Portless](https://portless.sh) separately. Run these commands at the workspace root.
