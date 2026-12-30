@@ -1,4 +1,4 @@
-import { betterAuth, createAuthHelpers } from "../src/auth";
+import { type DevAuthIdentities, betterAuth, createAuthHelpers } from "../src/auth";
 import { organization } from "../src/auth/organization";
 import { Elysia } from "../src/server";
 
@@ -37,3 +37,14 @@ async function typedOrganization(request: Request) {
   }
 }
 void typedOrganization;
+
+const identities = {
+  seeded: { userId: "seeded-id" },
+  async fresh(test) {
+    const user = await test.saveUser(test.createUser());
+    return { userId: user.id, session: { activeOrganizationId: "example" } };
+  },
+  // @ts-expect-error A role alone can't identify a user.
+  invalid: { role: "admin" },
+} satisfies DevAuthIdentities;
+void identities;

@@ -2,6 +2,7 @@ import { defineCommand, showUsage } from "citty";
 import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
+import { devAuthFile, loginSocket } from "../auth/dev-socket";
 import { authConfig, authSchema } from "../auth/files";
 import { serverEnvPaths } from "../env/paths";
 import { loadStaticEnv } from "../env/server";
@@ -48,9 +49,48 @@ function operation(name: "generate" | "check" | "info") {
   });
   return command;
 }
+
+const login = defineCommand({
+  meta: {
+    name: "login",
+    description: "Create a single-use local login URL or Playwright storage state",
+  },
+  args: {
+    as: { type: "string", description: `Identity declared in ${devAuthFile}` },
+    playwright: { type: "boolean", description: "Print Playwright storage state JSON" },
+  },
+  async run({ rawArgs }) {
+    if (rawArgs.includes("--help") || rawArgs.includes("-h")) {
+      await showUsage(login, { meta: { name: "stack auth" } });
+      return;
+    }
+    const { values, rest } = takeOptions(rawArgs, ["as"], ["playwright"]);
+    if (rest.length) throw new Error(`Unexpected arguments: ${rest.join(" ")}`);
+    if (!values.as) throw new Error("Use stack auth login --as <identity>.");
+    if (process.env.NODE_ENV === "production" || process.env.APP_ENV === "production")
+      throw new Error("Development login is unavailable in production.");
+    const response = await fetch("http://localhost/login", {
+      unix: loginSocket(),
+      method: "POST",
+      body: JSON.stringify({ identity: values.as, playwright: !!values.playwright }),
+    }).catch(() => {
+      throw new Error(
+        `No local login service. Configure ${devAuthFile} and restart stack dev in this app.`,
+      );
+    });
+    const output = await response.text();
+    if (!response.ok) throw new Error(output);
+    console.log(output);
+  },
+});
+
 const command = defineCommand({
-  meta: { name: "auth", description: "Auth schema, checks, diagnostics, and secrets" },
+  meta: {
+    name: "auth",
+    description: "Auth schema, checks, diagnostics, secrets, and development login",
+  },
   subCommands: {
+    login,
     generate: operation("generate"),
     check: operation("check"),
     info: operation("info"),
@@ -62,7 +102,7 @@ const command = defineCommand({
     }),
   },
   async run({ rawArgs }) {
-    if (!rawArgs.length || rawArgs.includes("--help") || rawArgs.includes("-h"))
+    if (!rawArgs.length || rawArgs[0] === "--help" || rawArgs[0] === "-h")
       await showUsage(command, { meta: { name: "stack" } });
   },
 });

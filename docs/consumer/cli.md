@@ -57,6 +57,7 @@ Bun is required. Standalone initialization also requires Git. Linux is tested; t
 | Trace one request                          | `bunx --no-install stack logs <request-id> --json`    | Persisted events selected by the native request selector                                                    |
 | Watch a reproduction                       | `bunx --no-install stack logs --follow --json`        | New local events as newline-delimited JSON                                                                  |
 | Inspect configuration                      | `bunx --no-install stack env load --agent`            | The native effective server configuration report                                                            |
+| Open a protected screen in development     | `bunx --no-install stack auth login --as admin`       | Single-use URL for a declared test identity                                                                 |
 | Check auth generation drift                | `bunx --no-install stack auth check`                  | Generated auth schema matches current configuration                                                         |
 | Inspect auth configuration                 | `bunx --no-install stack auth info`                   | JSON config/schema paths, adapter, and enabled plugin IDs                                                   |
 | Inspect translation inputs                 | `bun stack i18n translate --dry-run`                  | Catalogs selected by the pinned GT CLI                                                                      |
@@ -212,6 +213,15 @@ bunx --no-install stack auth secret
 `info`, `generate`, and `check` support `--config`, `--output`, and `--env`. They load static settings and execute the chosen configuration in a separate Bun process without connecting to a database. Keep that module free of live database initialization, using the [auth configuration/runtime separation](auth.md).
 
 `generate` creates native Drizzle auth schema; replacing an existing output requires explicit `--yes`. When auth options change, inspect the change, regenerate with `auth generate --yes`, then run `db generate` and review the SQL migration. `check` returns nonzero for missing or stale generated schema; it does not verify applied database migrations. `info` prints JSON with config/schema paths, adapter, and plugin IDs. `secret` produces a random secret without loading application configuration; store it using the application's server-secret mechanism.
+
+### Development login
+
+```sh
+bunx --no-install stack auth login --as admin
+bunx --no-install stack auth login --as member --playwright
+```
+
+Declare identities in [`auth.dev.ts`](auth.md#development-login-for-agents-and-e2e-tests) and start `stack dev` in the same application directory. The first command prints a one-time URL valid for 60 seconds. The second prints Playwright storage state JSON. Keep both outputs private. The running backend selects the profile and database.
 
 ## Lifecycle and profiles
 

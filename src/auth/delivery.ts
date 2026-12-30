@@ -1,7 +1,7 @@
 import type { BetterAuthOptions } from "better-auth";
 
 import { browserLog } from "../browser-log";
-import { developmentLogging, logState } from "../browser-log/state";
+import { isDevelopmentRuntime, logState } from "../browser-log/state";
 
 const requirement = Symbol.for("prinpo.stack.auth.delivery");
 type Sender<Args extends unknown[]> = (...args: Args) => void | Promise<void>;
@@ -32,9 +32,9 @@ function logDelivery(flow: string, data: unknown) {
 /** Compose native senders with automatic development output; no delivery side effects on import. */
 export function authDelivery<Args extends unknown[]>(flow: string, sender?: Sender<Args>) {
   const callback = async (...args: Args) => {
-    if (developmentLogging()) logDelivery(flow, args[0]);
+    if (isDevelopmentRuntime()) logDelivery(flow, args[0]);
     if (sender) await sender(...args);
-    else if (!developmentLogging())
+    else if (!isDevelopmentRuntime())
       throw new Error(`Auth ${flow} requires an application sender in production.`);
   };
   Object.defineProperty(callback, requirement, { value: { flow, supplied: !!sender } });

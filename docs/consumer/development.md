@@ -12,6 +12,8 @@ related:
 
 Use `bunx --no-install stack dev` from the application root to run detected capabilities as one development session. `src/index.html` enables the frontend and `src/server/index.ts` enables the backend. `src/server/worker.ts` enables a dedicated jobs worker. Each entry can run on its own. See [application patterns](application-patterns.md) for configuration and layout, and [CLI diagnosis](cli.md) for checking detection.
 
+For protected views, [declare development identities](auth.md#development-login-for-agents-and-e2e-tests) and run `bunx --no-install stack auth login --as admin` from the application directory. Add `--playwright` to get browser storage state for E2E tests.
+
 ## Toolchain and public origin
 
 Install Bun and application-local Vite+ tooling. Run direct Vite+ commands with `bun --bun vp <command>`; a global installation is optional. Stack's CLI resolves the installed frontend tool and runs delegated JavaScript tools on Bun. `bun --bun vp dev` starts Vite directly; the Stack CLI manages the combined application lifecycle.

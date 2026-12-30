@@ -69,6 +69,8 @@ The deployment owns rollout coordination and recovery, including avoiding simult
 
 Standard backend startup waits for plugins and checks registered auth configuration before opening the listener. Enabled wrapped auth delivery flows need production senders; development console delivery does not satisfy that requirement. See [authentication](auth.md). `doctor`, `auth check`, and successful SQL generation do not prove those runtime requirements.
 
+Keep production credentials and session storage separate from development. [Development login](auth.md#production-isolation) is disabled for built entry points, including preview. Test fixtures can still write data to any database you give the development backend.
+
 Registered jobs producers must reach datastore readiness before HTTP opens. Supply the same Redis connection, queue names, and prefix to HTTP and worker replicas.
 
 ## Deploying workers
