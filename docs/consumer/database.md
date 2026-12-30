@@ -124,7 +124,11 @@ Applications construct and close native clients. Stack adds no global database c
 
 Use [CLI database operations](cli.md) for generation, review, application, inspection, and profiles. The CLI runs installed Kit under Bun and retains native flags/help/output, with Stack owning the migration output directory and `--env` profile handling.
 
-Commit complete timestamped migration folders, including SQL and snapshots. Review generated SQL before applying it. Development, including watched restarts, never automatically generates, migrates, or pushes a schema. Auth schema generation and SQL migration generation are separate operations.
+Commit complete timestamped migration folders, including SQL and snapshots. Review generated SQL before applying it. Stack never generates migrations or pushes schemas during startup. Auth schema generation and SQL migration generation are separate operations.
+
+On the `development` profile, `stack dev` runs Kit once per session to apply pending migrations after Compose readiness and before any development scripts or application processes. Kit reads the working tree, including uncommitted SQL. Stack skips this step when there are no local migrations. Watched restarts and direct development entry points leave the database alone. With a different profile, use an explicit command such as `stack db migrate --env staging`.
+
+The default `database: "managed"` and `database: { dev: "migrate" }` have the same behavior. Use `database: { dev: "manual" }` to opt out during development while retaining managed builds, preview and production. See the [0.1.5 upgrade guide](migration-0.1.4.md) to remove a redundant pre script.
 
 | Operation                           | Configuration and effect                                                        |
 | ----------------------------------- | ------------------------------------------------------------------------------- |

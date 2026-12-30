@@ -111,6 +111,8 @@ export default defineConfig({
 });
 ```
 
+For a managed database, `stack dev` applies existing migrations on the `development` profile before the pre script. Use `database: { dev: "manual" }` to keep development migrations explicit. See [upgrading to 0.1.5](migration-0.1.4.md) for existing hooks.
+
 Compose defaults to `managed` for both `dev` and `preview`. Use `start-only` to leave the project running or `external` to manage it independently. `database: "external"` leaves migrations under explicit ownership even if a root `drizzle.config.ts` exists. See [Compose dependencies](development.md#development-compose-dependencies) and [the database lifecycle](database.md#migration-ownership-and-diagnostic-boundaries).
 
 Each script name refers to one entry in the app's `package.json`. Stack executes that entry with `/bin/sh` and makes local package binaries available. Register each phase explicitly. Scripts inherit the command's environment, including `APP_ENV` and `NODE_ENV`. For development, [select individual variables](development.md#development-compose-dependencies) with `devEnv.compose` and `devEnv.scripts`. Other phases can use `stack env run` inside the specific script that needs Varlock.
@@ -183,7 +185,7 @@ bunx --no-install stack db migrate
 bunx --no-install stack doctor --json
 ```
 
-After changing schema, generate SQL, inspect the resulting files under root `migrations/`, and check the migration history. Apply reviewed migrations to the intended development database explicitly. Commit complete native migration folders, including snapshots. With the managed policy, production startup applies those migrations before importing the app or listening.
+After changing schema, generate SQL, inspect the resulting files under root `migrations/`, and check the migration history. Restart `stack dev` to apply reviewed migrations on the development profile, or run `stack db migrate` during an existing session. Commit complete native migration folders, including snapshots. With the managed policy, production startup applies those migrations before importing the app or listening.
 
 | Command       | Use and configuration boundary                                                                                                 |
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------ |

@@ -19,3 +19,5 @@ Qualify Stack's database integration with SQLite using Bun SQL, including lifecy
 This brings database integration deferred by ADRs 0002 and 0010 into scope. Expose native Kit operations through `stack db` with shared profile/environment handling. Database root/subpath reexports follow [ADR 0018](0018-forward-drizzle-through-database-subpaths.md), which retires the earlier native-import exception. See the [database milestone](../milestones/0006-database.md) and [RC.5 evidence](../research/drizzle-rc5.md).
 
 [ADR 0028](0028-allow-explicit-stack-lifecycle-configuration.md) retains these guarantees for managed databases and allows applications to own their database lifecycle explicitly.
+
+[ADR 0031](0031-apply-migrations-on-dev-startup.md) revises the development default to apply existing migrations once per session.
