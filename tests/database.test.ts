@@ -74,7 +74,12 @@ test("doctor counts local migrations without executing config or resolving crede
   });
   const ready = run(cwd, ["doctor", "--json"]);
   expect(ready.status, ready.stderr).toBe(0);
-  expect(JSON.parse(ready.stdout).database).toMatchObject({ enabled: true, count: 1, ready: true });
+  expect(JSON.parse(ready.stdout).database).toMatchObject({
+    enabled: true,
+    count: 1,
+    ready: true,
+    dev: "migrate",
+  });
   expect(run(cwd, ["doctor"]).stdout).toContain("1 local migration");
   const human = run(cwd, ["doctor"]);
   expect(human.stdout).toContain("Database\n  ✓ Drizzle\n    1 local migration in migrations/\n");
@@ -282,6 +287,8 @@ test("a built backend migrates before app import without source files and preser
   });
   const generated = run(cwd, ["db", "generate", "--name", "initial"]);
   expect(generated.status, generated.stdout + generated.stderr).toBe(0);
+  await files(cwd, { "stack.config.ts": 'export default { database: { dev: "manual" } };' });
+  expect(JSON.parse(run(cwd, ["doctor", "--json"]).stdout).database.dev).toBe("manual");
   const built = run(cwd, ["build"]);
   expect(built.status, built.stdout + built.stderr).toBe(0);
   expect(
@@ -441,47 +448,51 @@ test("frontend-only production uses packaged migrations and validates server cre
   expect(await readFile(join(cwd, "connection-resolutions"), "utf8")).toBe("h");
 }, 30_000);
 
-test("interrupting production migration stops its subprocess and never imports the app", async () => {
-  const cwd = await project({
-    ...server,
-    "schema.ts": schema,
-    "drizzle.config.ts": `import {writeFileSync} from "node:fs";
-if (process.env.NODE_ENV === "production") { writeFileSync("migration-pid", String(process.pid)); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60000); }
+test.each(["dev", "start"])(
+  "interrupting stack %s migration stops its subprocess and never imports the app",
+  async (command) => {
+    const cwd = await project({
+      ...server,
+      "schema.ts": schema,
+      "drizzle.config.ts": `import {writeFileSync} from "node:fs";
+if (process.env.BLOCK_MIGRATION) { writeFileSync("migration-pid", String(process.pid)); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60000); }
 ${config}`,
-    "env/server/.env.schema":
-      "# @redact=false @preventLeaks=false\n# ---\n# @dynamic\nDATABASE_URL=sqlite://interrupted.sqlite\n",
-  });
-  expect(run(cwd, ["db", "generate"]).status).toBe(0);
-  expect(run(cwd, ["build"]).status).toBe(0);
-  const started = launch(cwd, ["start"], {});
-  await expect
-    .poll(
-      async () => {
+      "env/server/.env.schema":
+        "# @redact=false @preventLeaks=false\n# ---\n# @dynamic\nDATABASE_URL=sqlite://interrupted.sqlite\n",
+    });
+    expect(run(cwd, ["db", "generate"]).status).toBe(0);
+    if (command === "start") expect(run(cwd, ["build"]).status).toBe(0);
+    const started = launch(cwd, [command], { BLOCK_MIGRATION: "1" });
+    await expect
+      .poll(
+        async () => {
+          try {
+            return Number(await readFile(join(cwd, "migration-pid"), "utf8")) > 0;
+          } catch {
+            return started.output();
+          }
+        },
+        { timeout: 10_000 },
+      )
+      .toBe(true);
+    const pid = Number(await readFile(join(cwd, "migration-pid"), "utf8"));
+    const exit = once(started.child, "exit");
+    started.child.kill("SIGTERM");
+    expect((await exit)[0]).not.toBe(0);
+    await expect
+      .poll(() => {
         try {
-          return Number(await readFile(join(cwd, "migration-pid"), "utf8")) > 0;
+          process.kill(pid, 0);
+          return true;
         } catch {
-          return started.output();
+          return false;
         }
-      },
-      { timeout: 10_000 },
-    )
-    .toBe(true);
-  const pid = Number(await readFile(join(cwd, "migration-pid"), "utf8"));
-  const exit = once(started.child, "exit");
-  started.child.kill("SIGTERM");
-  expect((await exit)[0]).not.toBe(0);
-  await expect
-    .poll(() => {
-      try {
-        process.kill(pid, 0);
-        return true;
-      } catch {
-        return false;
-      }
-    })
-    .toBe(false);
-  await expect(readFile(join(cwd, "app-imported"))).rejects.toThrow();
-}, 30_000);
+      })
+      .toBe(false);
+    await expect(readFile(join(cwd, "app-imported"))).rejects.toThrow();
+  },
+  30_000,
+);
 
 test("database command help and local operations preserve native behavior without credentials", async () => {
   const cwd = await project({
@@ -513,7 +524,90 @@ test("database command help and local operations preserve native behavior withou
   expect(invalid.status).not.toBe(0);
 });
 
-test("development leaves schemas untouched while direct production startup applies a new release", async () => {
+test("stack dev migrates an existing database before pre and worker startup, once per session", async () => {
+  const worker = `import { SQL } from "bun";
+const db = new SQL("sqlite://dev.sqlite");
+console.log("worker read", (await db\`SELECT category FROM messages\`)[0].category);
+await db.close();
+setInterval(() => {}, 1000);`;
+  const cwd = await project({
+    "drizzle.config.ts": config,
+    "schema.ts": schema,
+    "env/server/.env.schema": "# @dynamic\nDATABASE_URL=sqlite://dev.sqlite\n",
+    "migrations/20261105000000_initial/migration.sql":
+      "CREATE TABLE messages (id INTEGER PRIMARY KEY, text TEXT NOT NULL);",
+    "stack.config.ts": 'export default { scripts: { dev: { pre: "seed" } } };',
+    "package.json": JSON.stringify({ scripts: { seed: "bun seed.ts" } }),
+    "seed.ts": `import { SQL } from "bun";
+const db = new SQL("sqlite://dev.sqlite");
+await db\`INSERT INTO messages (text, category) VALUES ('hello', 'news')\`;
+await db.close();`,
+    "src/server/worker.ts": worker,
+  });
+  const initial = run(cwd, ["db", "migrate"]);
+  expect(initial.status, initial.stderr).toBe(0);
+  await files(cwd, {
+    "migrations/20261106000000_category/migration.sql": "ALTER TABLE messages ADD category TEXT;",
+  });
+  const dev = launch(cwd, ["dev"], {});
+  await expect.poll(dev.output, { timeout: 10_000 }).toContain("worker read news");
+  await files(cwd, {
+    "migrations/20261107000000_unfinished/migration.sql": "INVALID SQL;",
+    "src/server/worker.ts": worker.replace("worker read", "restarted with"),
+  });
+  await expect.poll(dev.output, { timeout: 10_000 }).toContain("restarted with news");
+  expect(dev.output().match(/migrations complete/g)).toHaveLength(1);
+});
+
+test.each([
+  { reason: "manual development", database: { dev: "manual" } },
+  { reason: "external ownership", database: "external" },
+  { reason: "no migrations", empty: true },
+  { reason: "a selected profile", args: ["--env", "staging"] },
+  { reason: "an inherited profile", env: { APP_ENV: "production" } },
+])("stack dev skips database preparation for $reason", async ({ database, empty, args, env }) => {
+  const cwd = await project({
+    "stack.config.ts": `export default ${JSON.stringify({ database })};`,
+    "drizzle.config.ts": 'throw new Error("unexpected config import");',
+    "env/server/.env.schema": "# @required @dynamic\nDATABASE_URL=exec(`exit 97`)\n",
+    ...(!empty && { "migrations/20261105000000_initial/migration.sql": "INVALID SQL;" }),
+    "src/server/worker.ts": 'console.log("worker ready"); setInterval(() => {}, 1000);',
+  });
+  const dev = launch(cwd, ["dev", ...(args ?? [])], env ?? {});
+  await expect.poll(dev.output, { timeout: 5000 }).toContain("worker ready");
+  if (args || env) expect(dev.output()).toContain("stack db migrate --env");
+});
+
+test.each([
+  ["invalid SQL", config, "INVALID SQL;", "INVALID"],
+  [
+    "unexpected directory",
+    `${config.replace("export default", "const native =")}\nexport default { ...native, out: './other' };`,
+    "SELECT 1;",
+    "Database config must use",
+  ],
+])(
+  "stack dev blocks scripts and app on migration failure (%s)",
+  async (_, source, sql, diagnostic) => {
+    const cwd = await project({
+      "drizzle.config.ts": source,
+      "schema.ts": schema,
+      "env/server/.env.schema": "# @dynamic\nDATABASE_URL=sqlite://failed.sqlite\n",
+      "migrations/20261105000000_initial/migration.sql": sql,
+      "other/20261105000000_initial/migration.sql": "CREATE TABLE unexpected (id INTEGER);",
+      "package.json": JSON.stringify({ scripts: { prepare: "echo unexpected-hook" } }),
+      "stack.config.ts": 'export default { scripts: { dev: { pre: "prepare" } } };',
+      "src/server/worker.ts": 'console.log("unexpected-worker"); process.exit(42);',
+    });
+    const result = run(cwd, ["dev"]);
+    const output = result.stdout + result.stderr;
+    expect(result.status, output).toBe(1);
+    expect(output).toContain(diagnostic);
+    expect(output).not.toContain("unexpected-");
+  },
+);
+
+test("direct development startup leaves schemas untouched while production applies a new release", async () => {
   const cwd = await project({
     ...server,
     "drizzle.config.ts": config,

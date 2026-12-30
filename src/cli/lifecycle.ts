@@ -12,6 +12,7 @@ import { devAuthFile } from "../auth/dev-socket";
 import { buildManifestVersion, readBuildManifest } from "../build-manifest";
 import { readStackConfig } from "../config/load";
 import { builtDatabase } from "../database/files";
+import { migrateDevelopmentDatabase } from "../database/startup";
 import { serverEnvPaths } from "../env/paths";
 import { loadStaticEnv, readJobsShutdownTimeout, selectedServerValues } from "../env/server";
 import { jobsCleanupTimeoutMs } from "../jobs/lifecycle";
@@ -160,7 +161,7 @@ export const build = lifecycleCommand(
         ...app,
         database,
         config: {
-          database: config.database ?? "managed",
+          database: config.database === "external" ? "external" : "managed",
           scripts: { start: config.scripts?.start, worker: config.scripts?.worker },
         },
       }) + "\n";
@@ -494,6 +495,8 @@ async function localSession(
     });
   try {
     const startupStatus = await compose.start(cancellation.signal);
+    if (!startupStatus && !closing && watching)
+      await migrateDevelopmentDatabase(config.database, env);
     if (startupStatus !== 0 || closing) {
       process.exitCode = startupStatus || Number(cancellation.signal.reason);
       return;

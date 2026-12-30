@@ -1,7 +1,10 @@
 import { z } from "zod";
 
 const composePolicy = z.enum(["managed", "start-only", "external"]);
-const databasePolicy = z.enum(["managed", "external"]);
+const databasePolicy = z.union([
+  z.enum(["managed", "external"]),
+  z.strictObject({ dev: z.enum(["migrate", "manual"]) }),
+]);
 const scriptName = z.string().regex(/\S/, "Expected a package.json script name");
 const commandScripts = z.strictObject({ pre: scriptName.optional(), post: scriptName.optional() });
 const startupScripts = commandScripts.pick({ pre: true });

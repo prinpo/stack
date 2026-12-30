@@ -1,16 +1,35 @@
 import { fileURLToPath } from "node:url";
 
 import { spawnBunProcess, stopProcessGroup } from "../processes";
+import { databaseConfig } from "./files";
+
 /** Execute the pinned native CLI with one inherited, validated environment snapshot. */
 export async function runKit(args: string[], env: NodeJS.ProcessEnv = process.env) {
+  return executeKit(
+    args,
+    { ...env, _VARLOCK_USE_INJECTED_ENV: "1" },
+    import.meta.resolve("varlock/auto-load"),
+  );
+}
+
+/** Resolve credentials inside Kit so the dev supervisor and its other children never inherit them. */
+export function runDevelopmentMigration(env: NodeJS.ProcessEnv) {
+  return executeKit(
+    ["migrate", "--config", databaseConfig],
+    env,
+    import.meta.resolve("./dev-migrate.ts"),
+  );
+}
+
+async function executeKit(args: string[], env: NodeJS.ProcessEnv, preload: string) {
   const child = spawnBunProcess(
     [
       "--preload",
-      fileURLToPath(import.meta.resolve("varlock/auto-load")),
+      fileURLToPath(preload),
       fileURLToPath(new URL("./bin.cjs", import.meta.resolve("drizzle-kit"))),
       ...args,
     ],
-    { ...env, _VARLOCK_USE_INJECTED_ENV: "1" },
+    env,
   );
   let interrupted = 0;
   let stopping: Promise<void> | undefined;
