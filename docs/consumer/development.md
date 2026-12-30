@@ -12,6 +12,8 @@ related:
 
 Use `bunx --no-install stack dev` from the application root to run detected capabilities as one development session. `src/index.html` enables the frontend and `src/server/index.ts` enables the backend. `src/server/worker.ts` enables a dedicated jobs worker. Each entry can run on its own. See [application patterns](application-patterns.md) for configuration and layout, and [CLI diagnosis](cli.md) for checking detection.
 
+For protected views, [declare development identities](auth.md#development-login-for-agents-and-e2e-tests) and run `bunx --no-install stack auth login --as admin` from the application directory. Add `--playwright` to get browser storage state for E2E tests.
+
 ## Database startup
 
 On the `development` profile, `stack dev` waits for Compose readiness, applies pending [managed database migrations](database.md#migration-ownership-and-diagnostic-boundaries), then runs the `dev.pre` script and launches the frontend, backend and worker. If migration fails or is interrupted, Stack skips both dev scripts and the app, then follows the configured Compose cleanup policy.

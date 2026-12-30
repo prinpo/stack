@@ -7,7 +7,7 @@ import { Elysia, ElysiaCustomStatusResponse, status } from "elysia";
 import type { apiError as requestApiError } from "../logger/errors";
 
 import { validateAuthDelivery } from "./delivery";
-import { authStartup } from "./startup";
+import { authStartup, devAuth } from "./startup";
 
 interface SessionData {
   user: { id: string };
@@ -147,6 +147,7 @@ export function createAuthHelpers<A extends AuthInstance>(auth: A) {
     // Allowed dynamic hosts use basePath even when the fallback URL has its own path.
     if (isDynamicBaseURLConfig(auth.options.baseURL)) paths.add(basePath);
     const routes = new Elysia();
+    devAuth.mount?.(routes, auth.$context);
     for (const path of paths)
       routes.use(new Elysia({ prefix: path.replace(/\/+$/, "") }).mount(auth.handler));
     return new Elysia({ name: "prinpo:auth", seed: auth })

@@ -5,6 +5,6 @@ interface LogState {
 }
 const scope = globalThis as typeof globalThis & { [key]?: LogState };
 export const logState = (scope[key] ??= { built: false });
-export function developmentLogging() {
+export function isDevelopmentRuntime() {
   return !logState.built && process.env.NODE_ENV === "development";
 }

@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 
 import type { StackConfig } from "../config/schema";
 
+import { devAuthFile } from "../auth/dev-socket";
 import { buildManifestVersion, readBuildManifest } from "../build-manifest";
 import { readStackConfig } from "../config/load";
 import { builtDatabase } from "../database/files";
@@ -26,6 +27,7 @@ import {
   builtWorkerEntry,
   capabilities,
   inspectCompose,
+  isFile,
   outputs,
   workerEntry,
 } from "./project";
@@ -215,6 +217,9 @@ function developmentCommands(app: ReturnType<typeof capabilities>, managedWatch:
         ...(managedWatch ? [] : ["--watch", "--no-clear-screen"]),
         "--preload",
         fileURLToPath(new URL("../browser-log/preload.ts", import.meta.url)),
+        ...(isFile(devAuthFile)
+          ? ["--preload", fileURLToPath(new URL("../auth/dev-login.ts", import.meta.url))]
+          : []),
         "src/server/index.ts",
       ],
     });

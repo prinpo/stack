@@ -59,8 +59,8 @@ function cliEnvironment(overrides: NodeJS.ProcessEnv = {}) {
   return { ...env, ...overrides };
 }
 
-function run(cwd: string, args: string[], overrides: NodeJS.ProcessEnv = {}) {
-  return spawnSync("bun", ["--no-env-file", cli, ...args], {
+function run(cwd: string, args: string[], overrides: NodeJS.ProcessEnv = {}, entry = cli) {
+  return spawnSync("bun", ["--no-env-file", entry, ...args], {
     cwd,
     env: cliEnvironment(overrides),
     encoding: "utf8",
@@ -477,8 +477,8 @@ async function freePort() {
   return address.port;
 }
 
-function launch(cwd: string, args: string[], env: NodeJS.ProcessEnv) {
-  const child = spawn("bun", ["--no-env-file", cli, ...args], {
+function launch(cwd: string, args: string[], env: NodeJS.ProcessEnv, entry = cli) {
+  const child = spawn("bun", ["--no-env-file", entry, ...args], {
     cwd,
     env: cliEnvironment(env),
     stdio: ["ignore", "pipe", "pipe"],
@@ -1326,3 +1326,284 @@ test("workspace doctor reports all catalog and override conflicts even before th
   for (const dep of ["@tanstack/react-router", "@types/react-dom"])
     expect(starterIssues.fullstack).toContainEqual(expect.stringContaining(`version for ${dep}:`));
 });
+
+const loginServer = `
+import { Elysia, startServer } from "@prinpo/stack/server";
+import { betterAuth, createAuthHelpers } from "@prinpo/stack/auth";
+import { organization } from "@prinpo/stack/auth/plugins";
+await startServer(async () => {
+  const auth = betterAuth({
+    baseURL: process.env.CLI_AUTH_URL,
+    secret: "local-login-integration-test-secret-0123456789",
+    advanced: { cookiePrefix: "fixture" },
+    emailAndPassword: { enabled: true },
+    plugins: [organization({sendInvitationEmail: async () => {}})],
+  });
+  const helpers = createAuthHelpers(auth);
+  const app = new Elysia().use(helpers.elysia())
+    .get("/api/me", ({user}) => user.email, {auth: true})
+    .get("/api/role", async context => (await helpers.getMembership(context, "demo"))?.role ?? "none");
+  return {app};
+});`;
+
+const identities = `
+export default {
+  async admin(test) {
+    const user = await test.saveUser(test.createUser({email: "admin@example.test"}));
+    const org = await test.saveOrganization(test.createOrganization({slug: "demo"}));
+    await test.addMember({userId:user.id, organizationId:org.id, role:"admin"});
+    return {userId:user.id, session:{activeOrganizationId:org.id}};
+  },
+  async outsider(test) {
+    const user = await test.saveUser(test.createUser({email:"outsider@example.test"}));
+    return {userId:user.id};
+  },
+  missing: {userId: "missing"},
+};`;
+
+async function loginFixture(args: string[], enabled = true, external = false) {
+  const cwd = await project({
+    "src/server/index.ts": loginServer,
+    ...(enabled && { "auth.dev.ts": identities }),
+  });
+  const port = await freePort();
+  const origin = `http://127.0.0.1:${port}`;
+  const direct = args[0] === "--preload";
+  if (args[0] !== "dev") {
+    const build = run(cwd, ["build"]);
+    expect(build.status, build.stdout + build.stderr).toBe(0);
+    await expect(readFile(join(cwd, "dist/server/auth.dev.ts"))).rejects.toThrow();
+  }
+  const server = launch(
+    cwd,
+    direct ? args.slice(1) : args,
+    {
+      PORT: String(port),
+      CLI_AUTH_URL: external ? "https://example.com" : origin,
+      ...(direct && { NODE_ENV: "development", APP_ENV: "development", _STACK_LOCAL_SESSION: "1" }),
+    },
+    direct ? "--preload" : cli,
+  );
+  await waitForLoginServer(origin, server);
+  return { cwd, origin, server };
+}
+
+async function waitForLoginServer(origin: string, server: ReturnType<typeof launch>) {
+  await expect
+    .poll(
+      async () => {
+        try {
+          return (await fetch(origin + "/api/me")).status;
+        } catch {
+          return server.output();
+        }
+      },
+      { timeout: 7000 },
+    )
+    .toBe(401);
+}
+
+test("auth login issues single-use browser URLs and Playwright state with real authorization", async () => {
+  const { cwd, origin, server } = await loginFixture(["dev"]);
+  const login = (...args: string[]) => run(cwd, ["auth", "login", ...args]);
+  expect(login("--help").stdout).toContain("--playwright");
+  expect(login().status).toBe(1);
+  expect(login("--as", "admin", "--env", "production").status).toBe(1);
+  for (const key of ["NODE_ENV", "APP_ENV"]) {
+    const production = run(cwd, ["auth", "login", "--as", "admin"], { [key]: "production" });
+    expect(production.status).toBe(1);
+    expect(production.stdout).toBe("");
+    expect(production.stderr).toContain("unavailable in production");
+  }
+  expect(login("--as", "constructor").stderr).toContain("Unknown identity");
+  expect(login("--as", "missing").status).toBe(1);
+  const admin = login("--as", "admin");
+  expect(admin.status, admin.stderr + server.output()).toBe(0);
+  const url = new URL(admin.stdout.trim());
+  expect(url.origin).toBe(origin);
+  expect(url.search).toBe("");
+  expect(url.hash.length).toBeGreaterThan(32);
+  const page = await fetch(url);
+  expect(page.headers.get("cache-control")).toBe("no-store");
+  expect(await page.text()).toContain("history.replaceState");
+  const redeem = (from: string, token: string) =>
+    fetch(url, { method: "POST", headers: { origin: from, authorization: "Bearer " + token } });
+  const ticket = url.hash.slice(1);
+  expect((await redeem("https://example.com", ticket)).status).toBe(403);
+  expect((await redeem(origin, "admin")).status).toBe(403);
+  const responses = await Promise.all([redeem(origin, ticket), redeem(origin, ticket)]);
+  expect(responses.map((r) => r.status).sort((a, b) => a - b)).toEqual([204, 403]);
+  const cookie = responses.find((r) => r.ok)?.headers.get("set-cookie");
+  expect(cookie).toContain("HttpOnly");
+  const headers = { cookie: cookie!.split(";")[0] };
+  expect(await (await fetch(origin + "/api/me", { headers })).text()).toBe("admin@example.test");
+  expect(await (await fetch(origin + "/api/role", { headers })).text()).toBe("admin");
+  const sessionInfo = await fetch(origin + "/api/auth/get-session", { headers });
+  expect(await sessionInfo.json()).toMatchObject({
+    session: { activeOrganizationId: expect.any(String) },
+  });
+  const outsider = login("--as=outsider", "--playwright");
+  expect(outsider.status, outsider.stderr).toBe(0);
+  const state = JSON.parse(outsider.stdout);
+  expect(state).toMatchObject({
+    origins: [],
+    cookies: [{ name: "fixture.session_token", domain: "127.0.0.1", httpOnly: true, path: "/" }],
+  });
+  const [session] = state.cookies;
+  const other = { headers: { cookie: session.name + "=" + session.value } };
+  expect(await (await fetch(origin + "/api/me", other)).text()).toBe("outsider@example.test");
+  expect(await (await fetch(origin + "/api/role", other)).text()).toBe("none");
+  expect(server.output()).not.toContain(ticket);
+  expect(server.output()).not.toContain(session.value);
+}, 20000);
+
+test.each([
+  { args: ["dev"], enabled: false },
+  { args: ["dev", "--env", "production"], enabled: true },
+  { args: ["preview"], enabled: true },
+  { args: ["start"], enabled: true },
+  { args: ["start", "--env", "development"], enabled: true },
+  { args: ["--preload", resolve("src/auth/dev-login.ts"), "dist/server/index.js"], enabled: true },
+])(
+  "auth login is absent for $args with opt-in=$enabled",
+  async ({ args, enabled }) => {
+    const { cwd, origin } = await loginFixture(args, enabled);
+    await expectLoginAbsent(cwd, origin);
+  },
+  20000,
+);
+
+test("auth login rejects non-local origins", async () => {
+  const { cwd } = await loginFixture(["dev"], true, true);
+  const result = run(cwd, ["auth", "login", "--as", "admin"]);
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain("local Better Auth baseURL");
+}, 15000);
+
+async function expectLoginAbsent(cwd: string, origin: string, entry = cli) {
+  for (const method of ["GET", "POST"]) {
+    const response = await fetch(origin + "/api/__stack/login", {
+      method,
+      headers: { origin, authorization: "Bearer unused" },
+    });
+    expect(response.status).toBe(404);
+    expect(response.headers.has("set-cookie")).toBe(false);
+  }
+  for (const extra of [[], ["--playwright"]]) {
+    const result = run(cwd, ["auth", "login", "--as", "admin", ...extra], {}, entry);
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain("No local login service");
+  }
+}
+
+test("a built server rejects credentials issued by development login", async () => {
+  const cwd = await project({
+    "src/server/index.ts": `
+      import { SQL } from "bun";
+      import { drizzle } from "@prinpo/stack/database/bun-sql/sqlite";
+      import { drizzleAdapter } from "@prinpo/stack/auth/adapters/drizzle";
+      import * as schema from "./auth.generated";
+      const client = new SQL("sqlite://shared.sqlite");
+      if (process.env.NODE_ENV === "development") {
+        for (const sql of (await Bun.file("migration.sql").text()).split("--> statement-breakpoint"))
+          if (sql.trim()) await client.unsafe(sql);
+      }
+      const db = drizzle({client, relations:schema.authRelations});
+      ${loginServer.replace("baseURL:", 'database: drizzleAdapter(db, {provider:"sqlite", schema}), session: {cookieCache:{enabled:true}}, baseURL:')}
+    `,
+    "auth.dev.ts": identities,
+    "src/server/auth.generated.ts": await readFile(
+      "examples/fullstack/src/server/database/auth.generated.ts",
+      "utf8",
+    ),
+    "migration.sql": await readFile(
+      "examples/fullstack/migrations/20261112082425_auth/migration.sql",
+      "utf8",
+    ),
+  });
+  const port = await freePort();
+  const origin = "http://127.0.0.1:" + port;
+  const env = { PORT: String(port), CLI_AUTH_URL: origin };
+  const dev = launch(cwd, ["dev"], env);
+  await waitForLoginServer(origin, dev);
+  const credentials = { email: "ordinary@example.test", password: "example-local-test-password" };
+  async function passwordSession(action: "sign-up" | "sign-in") {
+    const response = await fetch(origin + "/api/auth/" + action + "/email", {
+      method: "POST",
+      headers: { origin, "content-type": "application/json" },
+      body: JSON.stringify(
+        action === "sign-up" ? { ...credentials, name: "Ordinary user" } : credentials,
+      ),
+    });
+    expect(response.status).toBe(200);
+    const cookie = response.headers
+      .getSetCookie()
+      .map((value) => value.split(";")[0])
+      .join("; ");
+    const profile = await fetch(origin + "/api/me", { headers: { cookie } });
+    expect(await profile.text()).toBe(credentials.email);
+  }
+  await passwordSession("sign-up");
+  const state = run(cwd, ["auth", "login", "--as", "admin", "--playwright"]);
+  expect(state.status, state.stderr + dev.output()).toBe(0);
+  const [cookie] = JSON.parse(state.stdout).cookies;
+  const headers = { cookie: cookie.name + "=" + cookie.value };
+  const devSession = await fetch(origin + "/api/auth/get-session", { headers });
+  expect((await devSession.json()).user.email).toBe("admin@example.test");
+  const cached = devSession.headers.getSetCookie().map((value) => value.split(";")[0]);
+  expect(cached.some((value) => value.startsWith("fixture.session_data="))).toBe(true);
+  const cachedHeaders = { cookie: [headers.cookie, ...cached].join("; ") };
+  expect((await fetch(origin + "/api/me", { headers: cachedHeaders })).status).toBe(200);
+  const link = run(cwd, ["auth", "login", "--as", "outsider"]);
+  expect(link.status, link.stderr).toBe(0);
+  const url = new URL(link.stdout.trim());
+  dev.child.kill("SIGTERM");
+  await once(dev.child, "exit");
+  const build = run(cwd, ["build"]);
+  expect(build.status, build.stderr).toBe(0);
+  const prod = launch(cwd, ["start"], env);
+  await waitForLoginServer(origin, prod);
+  await expectLoginAbsent(cwd, origin);
+  const redeem = await fetch(url, {
+    method: "POST",
+    headers: { origin, authorization: "Bearer " + url.hash.slice(1) },
+  });
+  expect(redeem.status).toBe(404);
+  expect(redeem.headers.has("set-cookie")).toBe(false);
+  for (const requestHeaders of [headers, cachedHeaders]) {
+    expect((await fetch(origin + "/api/me", { headers: requestHeaders })).status).toBe(401);
+    expect(
+      await (await fetch(origin + "/api/auth/get-session", { headers: requestHeaders })).json(),
+    ).toBeNull();
+  }
+  await passwordSession("sign-in");
+}, 30000);
+
+test("standalone production serves the built app without development login", async () => {
+  const cwd = await project({
+    "package.json": JSON.stringify({
+      name: "login-standalone",
+      dependencies: { "@prinpo/stack": version },
+    }),
+    "src/server/index.ts": loginServer,
+    "src/index.html": "<html><head></head><body>production</body></html>",
+    "auth.dev.ts": 'throw new Error("Development identities must never load in a build")',
+  });
+  const result = run(cwd, ["build", "--standalone", "--env", "development"]);
+  expect(result.status, result.stdout + result.stderr).toBe(0);
+  const target = await mkdtemp(join(tmpdir(), "login-standalone-"));
+  directories.push(target);
+  await cp(join(cwd, "dist/standalone"), target, { recursive: true, verbatimSymlinks: true });
+  await rm(cwd, { recursive: true, force: true });
+  for (const file of ["auth.dev.ts", "dist/server/auth.dev.ts", "dist/client/auth.dev.ts"]) {
+    await expect(readFile(join(target, file))).rejects.toMatchObject({ code: "ENOENT" });
+  }
+  const port = await freePort();
+  const origin = "http://127.0.0.1:" + port;
+  const entry = join(target, "node_modules/.bin/stack");
+  const server = launch(target, ["start"], { PORT: String(port), CLI_AUTH_URL: origin }, entry);
+  await waitForLoginServer(origin, server);
+  expect(await (await fetch(origin)).text()).toContain("production");
+  await expectLoginAbsent(target, origin, entry);
+}, 60000);

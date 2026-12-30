@@ -51,6 +51,7 @@ Use Stack's applicable Blocks, helpers, and CLI before implementing custom integ
 | Configure schemas, generated types, static/dynamic public values               | [Environment](env.md)                           |
 | Define tables, select a driver, configure migrations                           | [Database](database.md)                         |
 | Add login, sessions, organizations, invitations, delivery                      | [Authentication](auth.md)                       |
+| Inspect protected screens or start authenticated Playwright tests              | [Development login][dev-login]                  |
 | Log requests, return structured errors, broadcast development messages         | [Logging](logger.md)                            |
 | Translate frontend and backend messages, configure locale URLs and API errors  | [i18n](i18n.md)                                 |
 | Define queues and jobs, submit or await work, inspect progress, manage workers | [Background jobs](jobs.md)                      |
@@ -68,3 +69,5 @@ Use Stack's applicable Blocks, helpers, and CLI before implementing custom integ
 - This documentation ships with the installed Stack version. Use it as the integration reference for that version; upstream examples may target a different version.
 
 Each guide has YAML metadata: `title`, `description`, `type`, `topics`, and relative `related.links`. Follow the Markdown links directly; no documentation server or sidebar is required.
+
+[dev-login]: auth.md#development-login-for-agents-and-e2e-tests

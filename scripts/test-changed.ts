@@ -21,7 +21,7 @@ const runtimeInputs: [RegExp, string[]][] = [
   [/^src\/cli\/compose\.ts$/, ["cli-compose"]],
   [/^src\/cli\/docker\.ts$/, ["cli-compose"]],
   [/^src\/cli\/init(?:\.ts$|\/)/, ["cli-init", "package-release"]],
-  [/^src\/cli\/auth(?:-schema)?\.ts$/, ["auth-cli"]],
+  [/^src\/cli\/auth(?:-schema)?\.ts$/, ["auth-cli", "cli"]],
   [
     /^src\/cli\/|^src\/(?:build-manifest|config|files|processes|project-layout)\.ts$|^src\/config\//,
     cliTests,
@@ -37,7 +37,7 @@ const runtimeInputs: [RegExp, string[]][] = [
   ],
   [/^src\/browser-log\/preload\.ts$/, ["browser-log", "browser-log-dev"]],
   [/^src\/browser-log(?:\.ts$|\/)/, ["browser-log", ...viteTests, "cli"]],
-  [/^src\/auth(?:\.ts$|\/)/, ["auth-cli", "auth-sqlite", "auth-startup"]],
+  [/^src\/auth(?:\.ts$|\/)/, ["auth-cli", "auth-sqlite", "auth-startup", "cli"]],
   [
     /^src\/database(?:\.ts$|\/)|^scripts\/generate-database-exports\.ts$/,
     ["database", "auth-sqlite", "package-release"],
@@ -46,7 +46,7 @@ const runtimeInputs: [RegExp, string[]][] = [
   [/^examples\/fullstack\/(?:env\/|src\/server\/routes\/environment\.ts$)/, ["env-files"]],
   [
     /^examples\/fullstack\/(?:migrations\/|src\/server\/(?:database\/|validation\/|routes\/(?:notes|notebooks)\.ts$))/,
-    ["database", "auth-sqlite", "jobs-workers"],
+    ["database", "auth-sqlite", "jobs-workers", "cli"],
   ],
   [/^examples\/fullstack\/src\/server\/jobs\//, ["jobs-workers"]],
   [

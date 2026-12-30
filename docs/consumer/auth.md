@@ -8,6 +8,7 @@ topics:
   - organizations
   - email delivery
   - schema generation
+  - development login
 related:
   title: Related
   links:
@@ -20,21 +21,21 @@ related:
 
 # Auth Block
 
-Use this Block for authentication and organization membership. Stack owns Better Auth 1.7.21 and its matching relations-v2 Drizzle adapter. Applications choose methods/plugins, screens, redirects, role policies, and email transport. Importing auth enables no method automatically. SQLite through Bun SQL is the qualified database combination; other native options remain selectable.
+Use this Block for authentication and organization membership. Stack owns Better Auth 1.7.28 and its matching relations-v2 Drizzle adapter. Applications choose methods/plugins, screens, redirects, role policies, and email transport. Importing auth enables no method automatically. SQLite through Bun SQL is the qualified database combination; other native options remain selectable.
 
 ## Public imports
 
-| Import path                               | Surface                                                                                                                                                                                |
-| ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@prinpo/stack/auth`                      | Native `better-auth`, including `betterAuth` and `BetterAuthOptions`; Stack `createAuthHelpers`, `authDelivery`, `sendResetPassword`, `sendVerificationEmail`, `validateAuthDelivery`. |
-| `@prinpo/stack/auth/client`               | Native `better-auth/client` and Stack `organizationBySlug`.                                                                                                                            |
-| `@prinpo/stack/auth/react`                | Native `better-auth/react`, plus `organizationBySlug` and `useOrganizationBySlug`.                                                                                                     |
-| `@prinpo/stack/auth/client/plugins`       | Native `better-auth/client/plugins`, including inference helpers.                                                                                                                      |
-| `@prinpo/stack/auth/plugins`              | Native server plugins, with Stack's `emailOTP`, `magicLink`, and `organization` wrappers and `sendInvitationEmail`.                                                                    |
-| `@prinpo/stack/auth/plugins/organization` | Native organization exports, wrapped `organization`, and `sendInvitationEmail`.                                                                                                        |
-| `@prinpo/stack/auth/plugins/magic-link`   | Native magic-link exports, with Stack's wrapped `magicLink`.                                                                                                                           |
-| `@prinpo/stack/auth/plugins/email-otp`    | Native email-OTP exports, with Stack's wrapped `emailOTP`.                                                                                                                             |
-| `@prinpo/stack/auth/adapters/drizzle`     | Native `@better-auth/drizzle-adapter/relations-v2`, including `drizzleAdapter`.                                                                                                        |
+| Import path                               | Surface                                                                                                                                                                                                     |
+| ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@prinpo/stack/auth`                      | Native `better-auth`, including `betterAuth` and `BetterAuthOptions`; Stack `DevAuthIdentities`, `createAuthHelpers`, `authDelivery`, `sendResetPassword`, `sendVerificationEmail`, `validateAuthDelivery`. |
+| `@prinpo/stack/auth/client`               | Native `better-auth/client` and Stack `organizationBySlug`.                                                                                                                                                 |
+| `@prinpo/stack/auth/react`                | Native `better-auth/react`, plus `organizationBySlug` and `useOrganizationBySlug`.                                                                                                                          |
+| `@prinpo/stack/auth/client/plugins`       | Native `better-auth/client/plugins`, including inference helpers.                                                                                                                                           |
+| `@prinpo/stack/auth/plugins`              | Native server plugins, with Stack's `emailOTP`, `magicLink`, and `organization` wrappers and `sendInvitationEmail`.                                                                                         |
+| `@prinpo/stack/auth/plugins/organization` | Native organization exports, wrapped `organization`, and `sendInvitationEmail`.                                                                                                                             |
+| `@prinpo/stack/auth/plugins/magic-link`   | Native magic-link exports, with Stack's wrapped `magicLink`.                                                                                                                                                |
+| `@prinpo/stack/auth/plugins/email-otp`    | Native email-OTP exports, with Stack's wrapped `emailOTP`.                                                                                                                                                  |
+| `@prinpo/stack/auth/adapters/drizzle`     | Native `@better-auth/drizzle-adapter/relations-v2`, including `drizzleAdapter`.                                                                                                                             |
 
 Only these declared auth subpaths are public. Use the aggregate plugin entries for other native plugins. Consult the [Better Auth 1.7 documentation index](https://better-auth.com/docs/llms.txt) for native options and plugin APIs; choose documentation matching Stack's installed dependency rather than installing a second Better Auth version.
 
@@ -127,6 +128,92 @@ export const db = drizzle({ client, relations: { ...relations, ...authRelations 
 The native generator produces tables, relations, indexes, and foreign keys. Extend models through native additional-field/plugin options, regenerate, then create and apply a SQL migration through the Database Block. Keep handwritten schema and relations outside generated files. Exclude generated modules from formatting. Generation can start with an absent output file, but configuration must tolerate that absence without dereferencing generated tables.
 
 See [CLI auth operations](cli.md) for `generate`, `check`, `info`, `secret`, custom paths, and overwrite handling; see [database migrations](database.md) for SQL ownership. In particular, `auth check` detects stale generated output, while `doctor` only checks structure. Neither proves database migrations have been applied.
+
+## Development login for agents and E2E tests
+
+Use `stack auth login` to open a protected screen or start an authenticated Playwright context. The command creates a real Better Auth session for an identity the application declares. Session checks, organization membership and authorization still run. Exercise the normal sign-in UI separately when testing passwords, OAuth or MFA.
+
+### Declare test identities
+
+Create `auth.dev.ts` at the application root, beside `package.json`. Keep it outside `src` and out of application imports. Use a disposable development database and a separate auth secret. Anyone running commands as your local OS user can request these identities.
+
+```ts
+// auth.dev.ts
+import type { DevAuthIdentities } from "@prinpo/stack/auth";
+
+export default {
+  // Replace this ID with an existing user from the application's development seed.
+  member: { userId: "seeded-member-id" },
+
+  // Create a fresh user and organization for each run.
+  async admin(test) {
+    if (!test.createOrganization || !test.saveOrganization || !test.addMember) {
+      throw new Error("Enable the organization plugin for this fixture.");
+    }
+    const user = await test.saveUser(test.createUser({ name: "Test admin" }));
+    const org = await test.saveOrganization(test.createOrganization({ name: "Demo" }));
+    const organizationId = String(org.id);
+    await test.addMember({ userId: user.id, organizationId, role: "admin" });
+    return { userId: user.id, session: { activeOrganizationId: organizationId } };
+  },
+
+  async visitor(test) {
+    const user = await test.saveUser(test.createUser());
+    return { userId: user.id };
+  },
+} satisfies DevAuthIdentities;
+```
+
+Each key maps to Better Auth's `test.login` options or a function returning those options. The function receives [Better Auth test helpers](https://better-auth.com/docs/plugins/test-utils) bound to the running instance. Stack supplies the helpers during development, so leave `testUtils()` out of the application's plugin list. The alias `admin` grants no permissions by itself. The example grants a role through `addMember`. For repeatable visual checks against the same data, point aliases at seeded users with the desired memberships. The app owns fixture cleanup.
+
+### Open a browser session
+
+Use the standard `authHelpers.elysia()` integration and set Better Auth's `baseURL` to the local public origin, including the frontend port when using Vite. Stack supports HTTP and HTTPS on `localhost`, `*.localhost`, `127.0.0.1` and `[::1]`. The public origin must route `/api/__stack/login` to the backend. The default `stack({ api: true })` proxy does this.
+
+Start or restart `bunx --no-install stack dev` after adding or changing the file. Run the following in a second terminal from the same application directory.
+
+```sh
+bunx --no-install stack auth login --as admin
+```
+
+Open the printed URL in the browser you want to authenticate. It works once, expires after 60 seconds and becomes invalid on backend restart. The browser removes the ticket from the URL, receives the session cookie and navigates to `/`. You can then open any protected view. Sessions follow the application's usual expiration and sign-out rules.
+
+### Start Playwright already signed in
+
+`--playwright` prints storage state JSON to stdout. Pass it directly to Playwright to avoid writing session credentials to disk. Adjust the dashboard URL and heading to match your app.
+
+```ts
+import { expect, test } from "@playwright/test";
+import { execFileSync } from "node:child_process";
+
+test("member dashboard", async ({ browser }) => {
+  const state = execFileSync(
+    "bunx",
+    ["--no-install", "stack", "auth", "login", "--as", "member", "--playwright"],
+    {
+      encoding: "utf8",
+    },
+  );
+  const context = await browser.newContext({ storageState: JSON.parse(state) });
+  try {
+    const page = await context.newPage();
+    await page.goto("http://localhost:5173/dashboard");
+    await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
+  } finally {
+    await context.close();
+  }
+});
+```
+
+Both outputs are credentials. Keep them out of logs, traces and version control. The CLI requests sessions through a private Unix socket scoped to the current user and app directory. Only the opted-in `stack dev` backend with the `development` or `test` profile installs the login service. Built applications, including `stack preview`, omit it. A missing service usually means the backend needs a restart, the profile is disabled or the CLI is running in a different workspace app.
+
+### Production isolation
+
+The development login routes and local socket run only in the opted-in development backend. A built server rejects login links even when launched with development settings. Installed Stack dependencies can still contain the CLI and development tooling.
+
+Enabling the file gives the running Better Auth instance a separate signing key for development, derived from its configured secret. This applies to normal browser sign-ins as well as CLI logins. Sign in again after switching between an opted-in development server and a build. A built app rejects those development cookies even if it happens to use the same configured secret and database.
+
+Keep databases, secondary storage and secrets separate across environments. Development fixtures write real users, memberships and sessions. Cookie isolation cannot protect shared data or prevent another service from trusting raw session tokens.
 
 ## Delivery adapters
 
