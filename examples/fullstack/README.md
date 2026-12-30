@@ -10,7 +10,6 @@ From the repository root:
 
 ```sh
 bun install --frozen-lockfile
-bun run stack db migrate
 bun run stack dev
 ```
 
@@ -74,7 +73,7 @@ The server directories are an example pattern to build on. Keep startup in `inde
 
 ## Follow the connection
 
-The landing page also reads and saves persistent SQLite notes. Root `drizzle.config.ts` uses `defineConfig` from `@prinpo/stack/database` to fix the migration directory and enable the Database Block with Bun SQL SQLite and committed `migrations/`. DATABASE_URL defaults to the ignored local `example.sqlite`; override it through the server environment. Apply development migrations explicitly with `bun run stack db migrate` from the repository root. After schema changes, generate, review, commit, and apply migrations; development never does this automatically. Production build packages the config/history and startup always migrates before importing the app.
+The landing page also reads and saves persistent SQLite notes. Root `drizzle.config.ts` uses `defineConfig` from `@prinpo/stack/database` to fix the migration directory and enable the Database Block with Bun SQL SQLite and committed `migrations/`. DATABASE_URL defaults to the ignored local `example.sqlite`; override it through the server environment. On the development profile, `bun run stack dev` applies pending migrations before launching the app. After schema changes, generate and review the migration, then restart development or run `bun run stack db migrate` from the repository root. Production build packages the config/history and startup always migrates before importing the app.
 
 The database module exports its native client/Drizzle instance and loads a separate relations module. Notebooks have many notes; notes optionally belong to one notebook. API queries load nested relations in both directions, and the landing page creates notebooks, assigns notes, and displays the related results. Existing notes remain unfiled through the additive migration. The server entry registers `onStop` with `startServer` to stop Elysia and close the client; Stack handles signals, red shutdown logging, and exit status. Notes survive restarts. No global cache, universal driver wrapper, or PostgreSQL service is needed. See the [database guide](../../docs/consumer/database.md) for PostgreSQL/Bun SQL setup and limitations.
 
@@ -177,7 +176,7 @@ The backend artifact keeps package imports external, so deployment needs the ins
 
 ## Authentication
 
-After `bun run stack db migrate`, start `bun run dev` and open `/auth`. Use password signup/sign-in, OTP, magic links, verification and password reset. After signing in to an unverified account, use its Verify email button; verified accounts show their status. Links are printed on their own lines, and OTP messages show a labeled code. Delivery appears in the server console and every connected browser automatically. `/organizations` creates organizations, and `/organizations/<slug>` lists members and invites more. Accept invitation IDs logged during development at `/invitation?id=<id>` after signing in with the invited address. Minimal views live under `src/features`; files under `src/routes` own routing.
+Start `bun run dev` and open `/auth`. Use password signup/sign-in, OTP, magic links, verification and password reset. After signing in to an unverified account, use its Verify email button; verified accounts show their status. Links are printed on their own lines, and OTP messages show a labeled code. Delivery appears in the server console and every connected browser automatically. `/organizations` creates organizations, and `/organizations/<slug>` lists members and invites more. Accept invitation IDs logged during development at `/invitation?id=<id>` after signing in with the invited address. Minimal views live under `src/features`; files under `src/routes` own routing.
 
 `src/client/auth.ts` is the browser client. `src/server/auth/config.ts` exports connection-free native options for offline schema generation. `src/server/auth/instance.ts` supplies the app-owned SQLite connection and runtime credentials. Run `bun run stack auth generate --yes` after changing native additional fields or plugins, then `bun run stack db generate --name auth-change` and `bun run stack db migrate`. Never hand-edit `src/server/database/auth.generated.ts`.
 

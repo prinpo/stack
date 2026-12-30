@@ -30,6 +30,8 @@ Edit `src/routes/index.tsx` to change the home page. Use the generated `AGENTS.m
 
 Start with the [documentation entry point](docs/consumer/README.md), [capability map](docs/consumer/capabilities.md), and [application patterns](docs/consumer/application-patterns.md). The references cover all Stack-owned helpers and operational CLI workflows; native APIs link to upstream documentation.
 
+Stack 0.1.5 applies pending database migrations during development startup. See the [0.1.4 to 0.1.5 upgrade guide](docs/consumer/migration-0.1.4.md) to remove a migration hook or keep manual control.
+
 Upgrading from 0.1.2? Follow the [migration guide](docs/consumer/migration-0.1.2.md) to regenerate environment accessors and simplify development scripts.
 
 ## Monorepo development

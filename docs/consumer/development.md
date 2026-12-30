@@ -12,6 +12,12 @@ related:
 
 Use `bunx --no-install stack dev` from the application root to run detected capabilities as one development session. `src/index.html` enables the frontend and `src/server/index.ts` enables the backend. `src/server/worker.ts` enables a dedicated jobs worker. Each entry can run on its own. See [application patterns](application-patterns.md) for configuration and layout, and [CLI diagnosis](cli.md) for checking detection.
 
+## Database startup
+
+On the `development` profile, `stack dev` waits for Compose readiness, applies pending [managed database migrations](database.md#migration-ownership-and-diagnostic-boundaries), then runs the `dev.pre` script and launches the frontend, backend and worker. If migration fails or is interrupted, Stack skips both dev scripts and the app, then follows the configured Compose cleanup policy.
+
+This happens once per session. After adding a migration or changing the database target, restart `stack dev` or run `stack db migrate` against the intended database. See the [0.1.5 upgrade guide](migration-0.1.4.md) if a script already handles migrations.
+
 ## Toolchain and public origin
 
 Install Bun and application-local Vite+ tooling. Run direct Vite+ commands with `bun --bun vp <command>`; a global installation is optional. Stack's CLI resolves the installed frontend tool and runs delegated JavaScript tools on Bun. `bun --bun vp dev` starts Vite directly; the Stack CLI manages the combined application lifecycle.

@@ -32,6 +32,7 @@ export function inspectDatabase(policy?: DatabasePolicy) {
       : "No migrations found; production build/start requires an initial committed migration. Run stack db generate.";
   return {
     enabled,
+    dev: enabled ? (typeof policy === "object" ? policy.dev : "migrate") : undefined,
     directory: migrationsDirectory,
     count,
     ready: !enabled || count > 0,

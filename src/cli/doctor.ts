@@ -82,6 +82,9 @@ const command = defineCommand({
               ? `${project.database.reason} in ${project.database.directory}/`
               : project.database.reason,
         },
+        ...(project.database.dev
+          ? [{ label: "Development migrations", present: true, detail: project.database.dev }]
+          : []),
       ]);
       section("Authentication", [
         {
