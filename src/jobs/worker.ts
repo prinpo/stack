@@ -1,4 +1,5 @@
 import { Child, ChildPool, DELAY_TIME_1, type Job, type Processor, Worker } from "bullmq";
+import { hostname } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { beforeDeadline } from "./deadline";
@@ -96,6 +97,26 @@ export class JobsWorker extends Worker<unknown, unknown> {
   declare private processorFile: string;
 
   onRunExit?: (cause?: unknown) => void;
+
+  // Reuse BullMQ's discovery connection. No heartbeat keys or extra timers.
+  async identify() {
+    const client = await this.backend.blockingClient;
+    if (!client) return;
+    const label = (value = "") => value.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 100);
+    const service = label(process.env.STACK_WORKER_SERVICE ?? process.env.DOCKER_SERVICE_NAME);
+    const metadata = [
+      this.id,
+      Date.now(),
+      label(hostname()),
+      process.pid,
+      service,
+      this.concurrency,
+    ];
+    const name = this.clientName(`:w:${this.opts.name ?? ""}:stack:${metadata.join(":")}`);
+    const announce = () => void client.clientSetName(name).catch(() => {});
+    client.on("ready", announce);
+    announce();
+  }
 
   override run() {
     // BullMQ can start another loop internally on resume. Observe each real

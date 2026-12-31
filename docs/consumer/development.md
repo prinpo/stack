@@ -58,7 +58,15 @@ Declare shared packages in the consuming member's dependencies with `"@workspace
 
 Without a worker or workspace dependencies, Stack uses Bun's code watcher for the backend. Frontend/backend output has distinct labels, including stderr, and screen clearing is disabled. Native tool colors are preserved in terminals. `NO_COLOR` disables colors; `FORCE_COLOR` can force them.
 
-An unexpected child exit stops its siblings and fails the session. Ctrl+C stops application processes, then managed Compose services. Use one managed development session for an application rather than starting conflicting copies on the same ports.
+An unexpected application process exit stops its siblings and fails the session. Ctrl+C stops application processes and the optional dashboard, then managed Compose services. Use one managed development session for an application to avoid conflicting ports.
+
+### Jobs dashboard
+
+Set `jobsDashboard: { dev: true }` in `stack.config.ts` to start the [Jobs dashboard](jobs-dashboard.md#start-with-dev-or-preview) after the pre script. Dev enables job changes and exposes sensitive payloads. For read-only inspection with hidden payloads, use `jobsDashboard: { dev: { actions: false, payloads: false } }`. The dashboard prints a private loopback link under `[dashboard]`. It starts at port 7085 and skips busy ports, so multiple workspace apps can each have a dashboard.
+
+The dashboard keeps its link during ordinary backend and worker reloads. Restart dev after editing queue definitions or Stack configuration. A full restart triggered by server environment changes issues a fresh link. A missing registry or an unsupported Redis connection can stop the dashboard while the rest of the session keeps running.
+
+### Watch behavior
 
 | Change                                                               | Development behavior                                                                                                         |
 | -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |

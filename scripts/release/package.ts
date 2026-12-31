@@ -22,6 +22,7 @@ export async function preparePackage(source: string, output: string, version: st
     for (const field of ["scripts", "workspaces", "devDependencies", "devEngines", "overrides"])
       delete manifest[field];
     await writeFile(join(stage, "package.json"), JSON.stringify(manifest, null, 2) + "\n");
+    command(["bun", "run", "dashboard:build"], source);
     for (const file of [...manifest.files, "README.md", "LICENSE"])
       await cp(join(source, file), join(stage, file), { recursive: true });
     await generateVite(stage);

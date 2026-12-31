@@ -420,6 +420,7 @@ function createRuntime<Q extends QueueDefinitions>(
           return (onFailure ?? report)(error);
         };
         workers.push(worker);
+        if (mode === "worker") void worker.identify().catch(() => {});
         if (sandbox)
           preparations.push(async () => {
             try {

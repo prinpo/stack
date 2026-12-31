@@ -8,6 +8,10 @@ const databasePolicy = z.union([
 const scriptName = z.string().regex(/\S/, "Expected a package.json script name");
 const commandScripts = z.strictObject({ pre: scriptName.optional(), post: scriptName.optional() });
 const startupScripts = commandScripts.pick({ pre: true });
+const dashboardPolicy = z.union([
+  z.boolean(),
+  z.strictObject({ actions: z.boolean().optional(), payloads: z.boolean().optional() }),
+]);
 
 const keys = z.array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/)).optional();
 export const stackConfigSchema = z.strictObject({
@@ -16,6 +20,9 @@ export const stackConfigSchema = z.strictObject({
     .strictObject({ dev: composePolicy.optional(), preview: composePolicy.optional() })
     .optional(),
   database: databasePolicy.optional(),
+  jobsDashboard: z
+    .strictObject({ dev: dashboardPolicy.optional(), preview: dashboardPolicy.optional() })
+    .optional(),
   scripts: z
     .strictObject({
       dev: commandScripts.optional(),

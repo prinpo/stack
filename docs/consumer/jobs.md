@@ -329,4 +329,10 @@ The full-stack saveMessage job injects Drizzle, keys results by operationId, ups
 
 ## Monitor queues and workers
 
-Run `bunx --no-install stack jobs dashboard` alongside development to open Stack’s [read-only dashboard](jobs-dashboard.md). It discovers queues and definitions from the same registry, displays worker connections and retained jobs, and hides inputs, results, errors and logs by default. For authorized production inspection, keep the UI on your workstation and follow the [remote Redis setup](jobs-dashboard.md#connect-to-a-remote-deployment). The full-stack example also has a separate opt-in QueueDash Compose profile for submitting demo jobs.
+Run `bunx --no-install stack jobs dashboard` from the source application for read-only inspection with payloads hidden. Open the full private link and select a queue to inspect retained jobs, activity and worker connections. Pass `--actions` to [manage individual jobs](jobs-dashboard.md#manage-one-job). Add `--payloads` to view sensitive data and enable editing and cloning.
+
+For [automatic startup](jobs-dashboard.md#start-with-dev-or-preview), set `jobsDashboard: { dev: true, preview: true }` in `stack.config.ts`. Dev enables both permissions by default. Preview enables neither. Both commands use the source registry and local Redis.
+
+Stack workers publish their ID, host, PID, start time, concurrency and optional service label through their Redis client name. Set `STACK_WORKER_SERVICE` or supply `DOCKER_SERVICE_NAME` in the worker environment to [identify replicas](jobs-dashboard.md#identify-a-worker). The connection history shows what the dashboard observed in this tab. Check job progress and failures as well when diagnosing a stalled queue.
+
+For authorized production inspection, keep the UI on your workstation and follow the [remote Redis setup](jobs-dashboard.md#connect-to-a-remote-deployment). The full-stack example also has a separate opt-in QueueDash Compose profile for submitting demo jobs.

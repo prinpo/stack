@@ -4,6 +4,12 @@ import { existsSync } from "node:fs";
 import { profileArgs, takeOptions } from "./options";
 import { intro } from "./output";
 
+export const defaultDashboardPort = 7085;
+
+export function dashboardRegistry() {
+  return existsSync("src/server/jobs.ts") ? "src/server/jobs.ts" : "src/server/jobs/index.ts";
+}
+
 const dashboard = defineCommand({
   meta: {
     name: "dashboard",
@@ -16,11 +22,18 @@ const dashboard = defineCommand({
       description:
         "Module exporting jobs (defaults to src/server/jobs.ts or src/server/jobs/index.ts)",
     },
-    port: { type: "string", description: "Local listener port (default assigned automatically)" },
+    port: {
+      type: "string",
+      description: `Starting port (default ${defaultDashboardPort}). Skips busy ports. Use 0 for OS assignment.`,
+    },
     remote: {
       type: "boolean",
       description:
         "Allow remote Redis, a non-development profile or STACK_JOBS_DASHBOARD_REDIS_URL",
+    },
+    actions: {
+      type: "boolean",
+      description: "Allow job changes in this private dashboard session",
     },
     payloads: {
       type: "boolean",
@@ -35,13 +48,13 @@ const dashboard = defineCommand({
     const { values, rest } = takeOptions(
       rawArgs,
       ["registry", "port", "env"],
-      ["remote", "payloads"],
+      ["remote", "payloads", "actions"],
     );
     if (rest.length)
       throw new Error(
         "Unexpected dashboard arguments. See stack jobs dashboard --help. Never pass credentials on the command line.",
       );
-    const port = String(values.port ?? "0");
+    const port = String(values.port ?? defaultDashboardPort);
     if (!/^\d+$/.test(port) || Number(port) > 65535)
       throw new Error("--port must be an integer from 0 to 65535.");
     const profile = String(values.env ?? process.env.APP_ENV ?? "development");
@@ -55,12 +68,11 @@ const dashboard = defineCommand({
     await startDashboard({
       profile,
       port: Number(port),
-      path: String(
-        values.registry ??
-          (existsSync("src/server/jobs.ts") ? "src/server/jobs.ts" : "src/server/jobs/index.ts"),
-      ),
+      path: String(values.registry ?? dashboardRegistry()),
+      mode: values.remote ? "production" : "development",
       remote: !!values.remote,
       payloads: !!values.payloads,
+      actions: !!values.actions,
     });
   },
 });

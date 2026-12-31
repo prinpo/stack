@@ -70,9 +70,14 @@ function env(remote = false) {
   };
 }
 
-async function dashboard(remote = false) {
+async function dashboard(remote = false, actions = false, port?: number) {
   const child = Bun.spawn(
-    [...command, ...(remote ? ["--remote", "--env", "staging", "--payloads"] : [])],
+    [
+      ...command,
+      ...(port === undefined ? [] : ["--port", String(port)]),
+      ...(actions ? ["--actions"] : []),
+      ...(remote ? ["--remote", "--env", "staging", "--payloads"] : []),
+    ],
     { cwd, env: env(remote), stdout: "pipe", stderr: "pipe" },
   );
   try {
@@ -84,7 +89,7 @@ async function dashboard(remote = false) {
       output += new TextDecoder().decode(value);
     }
     const match = /http:\/\/127\.0\.0\.1:\d+\/#([a-f0-9]{64})/.exec(output)!;
-    const origin = new URL(match[0]).origin;
+    const { origin, port: boundPort } = new URL(match[0]);
     const get = (query = "", extra: Record<string, string> = {}) =>
       fetch(origin + "/snapshot" + query, {
         headers: { authorization: "Bearer " + match[1], ...extra },
@@ -92,6 +97,19 @@ async function dashboard(remote = false) {
     return {
       get,
       origin,
+      port: Number(boundPort),
+      fallbackFrom: /Port (\d+) is in use/.exec(output)?.[1],
+      post: (body: unknown, headers: Record<string, string> = {}) =>
+        fetch(origin + "/actions", {
+          method: "POST",
+          headers: {
+            authorization: "Bearer " + match[1],
+            origin,
+            "content-type": "application/json",
+            ...headers,
+          },
+          body: JSON.stringify(body),
+        }),
       async snapshot(query = ""): Promise<Snapshot> {
         const response = await get(query);
         expect(response.status).toBe(200);
@@ -108,6 +126,30 @@ async function dashboard(remote = false) {
   }
 }
 
+test("dashboards use the first free port from 7085 or the requested starting port", async () => {
+  await using first = await dashboard();
+  await using second = await dashboard();
+  await using third = await dashboard();
+  // Concurrent dev sessions can release a lower port between launches.
+  expect(new Set([first.port, second.port, third.port]).size).toBe(3);
+  for (const view of [first, second, third]) {
+    expect(view.port).toBeGreaterThanOrEqual(7085);
+    if (view.port !== 7085) expect(view.fallbackFrom).toBe("7085");
+  }
+  await third.snapshot();
+
+  await using custom = await dashboard(false, false, 0);
+  await using fallback = await dashboard(false, false, custom.port);
+  expect(fallback.fallbackFrom).toBe(String(custom.port));
+  expect(fallback.port).toBeGreaterThan(custom.port);
+  for (let port = custom.port + 1; port < fallback.port; port++) {
+    expect(() => {
+      using probe = Bun.listen({ hostname: "127.0.0.1", port, socket: { data() {} } });
+      return probe.port;
+    }).toThrow(expect.objectContaining({ code: "EADDRINUSE" }));
+  }
+});
+
 test("remote targets and alternate profiles require explicit consent without printing Redis credentials", () => {
   expect(() => redisTarget({}, true, "")).toThrow("empty");
   expect(() => redisTarget({ url: "redis://redis.example" }, false)).toThrow("--remote");
@@ -118,6 +160,7 @@ test("remote targets and alternate profiles require explicit consent without pri
   expect(redisTarget({ url: "rediss://viewer:secret@redis.example/4" }, true)).toMatchObject({
     database: 4,
     transport: "TLS",
+    redisUri: "rediss://••••:••••@redis.example/4",
   });
   expect(() => redisTarget({}, false, "redis://127.0.0.1")).toThrow("--remote");
   for (const args of [
@@ -157,6 +200,10 @@ test("private dashboard reads neither payloads nor unrelated queues, and starts 
     expect((await fetch(view.origin + "/snapshot", { method: "POST" })).status).toBe(405);
     for (const query of [
       "?queue=2",
+      "?range=2h",
+      "?start=1000",
+      "?start=1000&state=wait",
+      "?start=NaN&state=failed",
       "?state=unknown",
       "?page=-1",
       "?state=active&page=400",
@@ -168,9 +215,26 @@ test("private dashboard reads neither payloads nor unrelated queues, and starts 
     expect(response.headers.get("cache-control")).toBe("no-store");
     const body = await response.text();
     expect(body).not.toContain("private-");
-    expect(body).not.toContain(url);
-    expect(JSON.parse(body)).toMatchObject({ job: { state: "wait" }, payloads: false });
-    expect((await view.snapshot("?queue=1")).jobs).toEqual([]);
+    expect((await view.post({})).status).toBe(405);
+    expect(JSON.parse(body).redisUri).toBe(redisTarget(redis.connection, true).redisUri);
+    for (const theme of ["light", "dark"])
+      expect(
+        (await fetch(view.origin + "/prinpo-" + theme + ".svg")).headers.get("content-type"),
+      ).toContain("image/svg+xml");
+    expect(JSON.parse(body)).toMatchObject({
+      job: { state: "wait" },
+      payloads: false,
+      queues: [{ oldestWaiting: waiting.timestamp, paused: false }, { oldestWaiting: null }],
+    });
+    const empty = await view.snapshot("?queue=1");
+    expect(empty.jobs).toEqual([]);
+    expect(empty.queues[0].oldestWaiting).toBe(waiting.timestamp);
+    expect(empty.activity.duration).toEqual({ sampleSize: 0, median: null, p95: null });
+    expect(empty.activity.range).toBe("1h");
+    expect(empty.activity.buckets).toHaveLength(30);
+    expect(empty.activity.buckets.every((bucket) => !bucket.completed && !bucket.failed)).toBe(
+      true,
+    );
     expect((await view.snapshot("?id=gone")).job).toBeNull();
 
     await writeFile(
@@ -207,6 +271,56 @@ test("private dashboard reads neither payloads nor unrelated queues, and starts 
   }
 }, 15000);
 
+test("activity counts retained finishes across pages and samples the latest 50 across both outcomes", async () => {
+  const client = new RedisClient(url);
+  const base = prefix + ":empty:";
+  const keys = [base + "completed", base + "failed"];
+  try {
+    await using view = await dashboard();
+    const now = Date.now();
+    for (let i = 1; i <= 52; i++) {
+      const finished = now - i * 100;
+      const id = "finished-" + i;
+      keys.push(base + id);
+      await client.send("ZADD", [keys[i % 2], String(finished), id]);
+      await client.send("HSET", [base + id, "name", "export", "processedOn", String(finished - i)]);
+    }
+    await client.send("ZADD", [keys[0], String(now - 30 * 60_000), "older"]);
+    await client.send("ZADD", [keys[1], String(now - 6 * 60 * 60_000), "oldest"]);
+    const recent = await view.snapshot("?queue=1&range=15m&state=active");
+    expect(recent.jobs).toEqual([]);
+    expect(recent.activity.range).toBe("15m");
+    expect(recent.activity.duration).toEqual({ sampleSize: 50, median: 25.5, p95: 48 });
+    expect(recent.activity.buckets[0].start).toBe(recent.time + 1 - 15 * 60_000);
+    expect(recent.activity.buckets.at(-1)).toEqual({
+      start: recent.time + 1 - 30_000,
+      end: recent.time + 1,
+      completed: 26,
+      failed: 26,
+    });
+    const bucket = recent.activity.buckets.at(-1)!;
+    const interval = "?queue=1&range=15m&state=failed&start=" + bucket.start;
+    const first = await view.snapshot(interval);
+    expect(first.interval).toEqual({ start: bucket.start, end: bucket.end, total: 26 });
+    expect(first.jobs).toHaveLength(25);
+    expect(first.jobs[0].id).toBe("finished-1");
+    const last = await view.snapshot(interval + "&page=1");
+    expect(last.jobs.map((job) => job.id)).toEqual(["finished-51"]);
+    for (const [range, minutes, failures] of [
+      ["1h", 60, 26],
+      ["24h", 1440, 27],
+    ] as const) {
+      const { activity, time } = await view.snapshot("?queue=1&range=" + range);
+      expect(activity.buckets[0].start).toBe(time + 1 - minutes * 60_000);
+      expect(activity.buckets.reduce((sum, item) => sum + item.completed, 0)).toBe(27);
+      expect(activity.buckets.reduce((sum, item) => sum + item.failed, 0)).toBe(failures);
+    }
+  } finally {
+    await client.send("DEL", keys);
+    client.close();
+  }
+});
+
 test("remote observation follows a live worker across retries and atomic completion without mixing snapshots", async () => {
   const worker = createWorkerRuntime({
     prefix,
@@ -237,9 +351,20 @@ test("remote observation follows a live worker across retries and atomic complet
       },
     });
     expect(data.queues[0].workers).toContainEqual(
-      expect.objectContaining({ name: "report-worker" }),
+      expect.objectContaining({
+        name: "report-worker",
+        identity: expect.objectContaining({
+          pid: process.pid,
+          id: expect.any(String),
+          host: expect.any(String),
+          concurrency: 1,
+        }),
+      }),
     );
     expect(data.job?.events.some((event) => event.progress?.phase === "reading")).toBe(true);
+    const duration = data.job!.finished - data.job!.started;
+    expect(data.activity.duration).toEqual({ sampleSize: 1, median: duration, p95: duration });
+    expect(data.activity.buckets.at(-1)).toMatchObject({ completed: 1, failed: 0 });
     for (let i = 0; i < 30; i++) {
       const current = await worker.client.queue.add.export("job-" + i);
       let result: Snapshot;
@@ -330,5 +455,116 @@ test("indirect production registry imports cannot start applications or run mana
     }
   } finally {
     await rm(root, { recursive: true, force: true });
+  }
+}, 20000);
+
+test("job actions require consent, validate input, isolate jobs and preserve native scheduling", async () => {
+  const producer = createJobs({
+    name: crypto.randomUUID(),
+    prefix,
+    queues: { queue },
+    connection: redis.connection,
+    logging: false,
+  });
+  const client = new RedisClient(url);
+  try {
+    await producer.start();
+    await using view = await dashboard(true, true);
+    await using hidden = await dashboard(false, true);
+    const task = await producer.client.queue.add.export("original", { jobId: "manage" });
+    const other = await producer.client.queue.add.export("other", { jobId: "untouched" });
+    const read = async (id = "manage") => (await view.snapshot("?id=" + id)).job!;
+    const request = async (operation: string, id?: string) => {
+      const job = await read(id);
+      return {
+        id: job.id,
+        name: job.name,
+        state: job.state,
+        held: job.held,
+        created: job.created,
+        queue: 0,
+        version: job.payload?.inputVersion,
+        operation,
+      };
+    };
+    const pause = await request("pause");
+    expect((await view.post(pause, { origin: "" })).status).toBe(403);
+    expect((await view.post(pause, { authorization: "" })).status).toBe(401);
+    expect((await view.post(pause, { "content-type": "text/plain" })).status).toBe(415);
+    expect((await view.post({ ...pause, queue: 100 })).status).toBe(400);
+    expect((await view.post(pause)).status).toBe(200);
+    expect((await view.post(pause)).status).toBe(409);
+    expect(await read()).toMatchObject({ state: "delayed", held: true });
+    const holds = await view.snapshot("?state=delayed&holds=1");
+    expect(holds.heldCount).toBe(1);
+    expect(holds.jobs.map((job) => job.id)).toEqual(["manage"]);
+    expect(await task.getState()).toBe("delayed");
+    expect(await other.getState()).toBe("waiting");
+    const edit = { ...(await request("edit")), input: '"updated"' };
+    expect((await hidden.post(edit)).status).toBe(403);
+    expect((await view.post({ ...edit, input: "{}" })).status).toBe(422);
+    expect((await view.post(edit)).status).toBe(200);
+    expect((await view.post(edit)).status).toBe(409);
+    expect((await read()).payload?.input).toBe("updated");
+    const clone = await view.post({ ...(await request("clone")), input: '"copy"' });
+    expect(clone.status).toBe(200);
+    const { id } = await clone.json();
+    expect(id).not.toBe(task.id);
+    expect((await read(id)).payload?.input).toBe("copy");
+    expect((await view.post(await request("resume"))).status).toBe(200);
+    expect(await task.getState()).toBe("waiting");
+    const delayed = await producer.client.queue.add.export("delayed", {
+      jobId: "later",
+      delay: 500000,
+    });
+    expect(
+      (await view.post({ ...(await request("reschedule", "later")), minutes: 10 })).status,
+    ).toBe(200);
+    expect((await read("later")).delay).toBe(600000);
+    expect((await view.post(await request("promote", "later"))).status).toBe(200);
+    expect(await delayed.getState()).toBe("waiting");
+    const priority = await producer.client.queue.add.export("priority", {
+      jobId: "priority",
+      priority: 4,
+    });
+    expect((await view.post(await request("pause", "priority"))).status).toBe(200);
+    expect((await view.post(await request("resume", "priority"))).status).toBe(200);
+    expect(await priority.getState()).toBe("prioritized");
+    const base = prefix + ":reports:";
+    await client.send("LREM", [base + "wait", "1", "manage"]);
+    await client.send("ZADD", [base + "failed", String(Date.now()), "manage"]);
+    await client.send("HSET", [
+      base + "manage",
+      "atm",
+      "2",
+      "ats",
+      "2",
+      "failedReason",
+      "bad input",
+    ]);
+    expect((await hidden.post(await request("retry"))).status).toBe(200);
+    expect(await read()).toMatchObject({ state: "wait", attemptsMade: 0, attemptsStarted: 0 });
+    expect((await view.post(await request("pause"))).status).toBe(200);
+    const worker = createWorkerRuntime({
+      prefix,
+      queues: { queue },
+      connection: redis.connection,
+      logging: false,
+    });
+    try {
+      await worker.start();
+      await expect.poll(() => other.getState()).toBe("completed");
+      await expect.poll(() => priority.getState()).toBe("completed");
+      expect(await task.getState()).toBe("delayed");
+      expect((await view.post(await request("resume"))).status).toBe(200);
+      await expect.poll(() => task.getState()).toBe("completed");
+      expect((await read()).payload?.output).toEqual({ text: "updated" });
+      expect((await view.post(await request("pause"))).status).toBe(409);
+    } finally {
+      await worker.close();
+    }
+  } finally {
+    client.close();
+    await producer.close();
   }
 }, 20000);

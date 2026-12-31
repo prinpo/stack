@@ -2,18 +2,78 @@ import { RedisClient } from "bun";
 
 import type { Registry, redisTarget } from "./registry";
 
-import { type State, counts, privateFields, records, states, summaryFields } from "./queries";
+import {
+  type State,
+  bucketCount,
+  counts,
+  privateFields,
+  records,
+  states,
+  summaryFields,
+} from "./queries";
 
 type Target = ReturnType<typeof redisTarget>;
-type Worker = { id: string; name: string; age: number; idle: number };
-export type Selection = { queue: number; state?: State; page: number; id?: string };
+type Worker = {
+  id: string;
+  name: string;
+  age: number;
+  idle: number;
+  identity?: {
+    id: string;
+    started: number;
+    host: string;
+    pid: number;
+    service: string;
+    concurrency: number;
+  };
+};
+
+function identity(name: string) {
+  const match =
+    /:stack:([a-f0-9-]{36}):(\d{13}):([\w.-]{0,100}):(\d{1,10}):([\w.-]{0,100}):(\d{1,10})$/.exec(
+      name,
+    );
+  if (!match) return { name: name.slice(0, 128) };
+  const [, id, started, host, pid, service, concurrency] = match;
+  return {
+    name: name.slice(0, match.index).slice(0, 128),
+    identity: {
+      id,
+      started: Number(started),
+      host,
+      pid: Number(pid),
+      service,
+      concurrency: Number(concurrency),
+    },
+  };
+}
+const rangeMinutes = { "15m": 15, "1h": 60, "24h": 1440 };
+export type Selection = {
+  queue: number;
+  state?: State;
+  page: number;
+  id?: string;
+  range?: keyof typeof rangeMinutes;
+  start?: number;
+  holds?: boolean;
+};
 
 export function selection(params: URLSearchParams, queues: Registry): Selection | undefined {
   const queue = Number(params.get("queue"));
   const state = params.get("state") as State | null;
   const page = Number(params.get("page"));
   const id = params.get("id");
+  const start = params.has("start") ? Number(params.get("start")) : undefined;
+  const holds = params.has("holds");
+  const range = params.get("range") ?? "1h";
   if (
+    (holds && state !== "delayed") ||
+    (start !== undefined &&
+      ((state !== "completed" && state !== "failed") ||
+        !Number.isSafeInteger(start) ||
+        start <= 0 ||
+        start > Date.now())) ||
+    (range !== "15m" && range !== "1h" && range !== "24h") ||
     !Number.isInteger(queue) ||
     !queues[queue] ||
     (state !== null && !states.includes(state)) ||
@@ -25,7 +85,22 @@ export function selection(params: URLSearchParams, queues: Registry): Selection 
       (!id || Buffer.byteLength(id) > 512 || (id.includes(":") && id.split(":").length !== 3)))
   )
     return;
-  return { queue, page, state: state ?? undefined, id: id ?? undefined };
+  return { queue, page, holds, state: state ?? undefined, id: id ?? undefined, range, start };
+}
+
+function durationSummary(durations: number[]) {
+  durations.sort((a, b) => a - b);
+  const sampleSize = durations.length;
+  const middle = Math.floor(sampleSize / 2);
+  return {
+    sampleSize,
+    median: !sampleSize
+      ? null
+      : sampleSize % 2
+        ? durations[middle]
+        : (durations[middle - 1] + durations[middle]) / 2,
+    p95: durations[Math.ceil(sampleSize * 0.95) - 1] ?? null,
+  };
 }
 
 function decode(value: string | null): unknown {
@@ -74,6 +149,7 @@ function summary(id: string, state: State | "unknown", row: (string | null)[]) {
     priority: Number(row[9]),
     delay: Number(row[10]),
     worker: row[11],
+    held: state === "delayed" && row.at(-1) === "held",
   };
 }
 
@@ -103,7 +179,7 @@ async function workerConnections(
       if (index >= 0)
         workers[index].push({
           id,
-          name: name.slice(names[index].length + 3, names[index].length + 131),
+          ...identity(name.slice(names[index].length + 3)),
           age: Number(age),
           idle: Number(idle),
         });
@@ -139,32 +215,65 @@ async function readSnapshot(
     events: [string, string, string | null][],
     logCount: number,
     logs: string[],
+    buckets: [number, number][],
+    durations: number[],
+    intervalTotal: number | null,
+    heldCount: number,
   ];
   const selected = registry[query.queue];
-  const [workers, otherCounts, [selectedCounts, page, position, row, events, logCount, logs]] =
-    await Promise.all([
-      workerConnections(client, registry, prefix, target.database),
-      Promise.all(
-        registry.map((queue, index) =>
-          index === query.queue ? Promise.resolve(null) : read<number[]>(counts, keys(queue.name)),
-        ),
+  const range = query.range ?? "1h";
+  const time = Date.now();
+  const width = (rangeMinutes[range] * 60_000) / bucketCount;
+  const [
+    workers,
+    otherCounts,
+    [
+      selectedCounts,
+      page,
+      position,
+      row,
+      events,
+      logCount,
+      logs,
+      countsByTime,
+      durations,
+      intervalTotal,
+      heldCount,
+    ],
+  ] = await Promise.all([
+    workerConnections(client, registry, prefix, target.database),
+    Promise.all(
+      registry.map((queue, index) =>
+        index === query.queue
+          ? Promise.resolve(null)
+          : read<number[]>(counts, keys(queue.name), [queueKey(queue.name)]),
       ),
-      read<Result>(records, keys(selected.name), [
-        queueKey(selected.name),
-        String(query.state ? states.indexOf(query.state) + 1 : 0),
-        String(query.page * 25),
-        query.id ?? "",
-        ...summaryFields,
-        ...(payloads ? privateFields : []),
-      ]),
-    ]);
+    ),
+    read<Result>(records, keys(selected.name), [
+      queueKey(selected.name),
+      String(query.state ? states.indexOf(query.state) + 1 : 0),
+      String(query.page * 25),
+      query.id ?? "",
+      String(time),
+      String(width),
+      query.holds ? "holds" : query.start === undefined ? "" : String(query.start),
+      ...summaryFields,
+      ...(payloads ? privateFields : []),
+    ]),
+  ]);
   const queues = registry.map((queue, index) => {
     const values = otherCounts[index] ?? selectedCounts;
     const totals = Object.fromEntries(states.map((state, i) => [state, values[i]])) as Record<
       State,
       number
     >;
-    return { ...queue, totals, paused: !!values.at(-1), workers: workers?.[index] ?? null };
+    return {
+      ...queue,
+      totals,
+      paused: !!values[states.length],
+      oldestWaiting: values[states.length + 1] ?? null,
+      workers: workers?.[index] ?? null,
+    };
   });
   const jobs = page.map(([id, index, fields]) => summary(id, states[index - 1], fields));
   function detail(id: string) {
@@ -179,6 +288,8 @@ async function readSnapshot(
       payload: payloads
         ? {
             input: decode(row[12]),
+            inputVersion:
+              row[12] && row[12] !== "[omitted: size limit]" ? Bun.SHA1.hash(row[12], "hex") : null,
             output: decode(row[13]),
             error: row[14],
             traces: decode(row[15]),
@@ -198,7 +309,19 @@ async function readSnapshot(
     const latest = (item: (typeof jobs)[number]) => item.finished || item.started || item.created;
     jobs.sort((a, b) => latest(b) - latest(a));
   }
-  return { queues, jobs, job, time: Date.now() };
+  const activity = {
+    range,
+    buckets: countsByTime.map(([completed, failed], index) => {
+      const start = time + 1 - (bucketCount - index) * width;
+      return { start, end: start + width, completed, failed };
+    }),
+    duration: durationSummary(durations),
+  };
+  const interval =
+    query.start === undefined
+      ? null
+      : { start: query.start, end: query.start + width, total: intervalTotal ?? 0 };
+  return { queues, jobs, job, time, activity, interval, heldCount };
 }
 
 export async function inspect(
@@ -230,6 +353,8 @@ export async function inspect(
 
 export type Snapshot = Awaited<ReturnType<typeof inspect>> & {
   profile: string;
+  redisUri: string;
+  actions: boolean;
   remote: boolean;
   transport: string;
   database: number;

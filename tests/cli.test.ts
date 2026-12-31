@@ -496,6 +496,103 @@ function launch(cwd: string, args: string[], env: NodeJS.ProcessEnv, entry = cli
   return { child, output: () => output };
 }
 
+test.each([
+  ["dev", true, true, true],
+  ["dev", { actions: false }, false, true],
+  ["dev", { payloads: false }, true, false],
+  ["preview", true, false, false],
+  ["preview", { actions: true }, true, false],
+  ["preview", { payloads: true }, false, true],
+] as const)(
+  "%s owns one private jobs dashboard with %j",
+  async (command, policy, actions, payloads) => {
+    const profile = command === "dev" ? "development" : "preview";
+    const mode = command === "dev" ? "development" : "production";
+    const cwd = await project({
+      "stack.config.ts": `import { defineConfig } from "@prinpo/stack/config";
+      export default defineConfig({ jobsDashboard: { ${command}: ${JSON.stringify(policy)} } });`,
+      "src/server/worker.ts": 'console.log("worker-ready"); setInterval(() => {}, 1000);',
+      "src/server/jobs.ts": `
+      console.log("registry", process.env.APP_ENV, process.env.NODE_ENV, process.pid);
+      export const jobs = { connection: {}, queues: { mail: { name: "mail", jobs: {} } } };
+    `,
+    });
+    const doctor = run(cwd, ["doctor", "--json"]);
+    expect(JSON.parse(doctor.stdout).config.jobsDashboard).toEqual({ [command]: policy });
+    const access = actions ? "Actions enabled" : "Read only";
+    const visibility = payloads ? "Payloads visible (sensitive)" : "Payloads hidden";
+    expect(run(cwd, ["doctor"]).stdout).toContain(`${access} · ${visibility}`);
+    if (command === "preview") {
+      const build = run(cwd, ["build"]);
+      expect(build.status, build.stderr).toBe(0);
+      const manifest = JSON.parse(await readFile(join(cwd, "dist/manifest.json"), "utf8"));
+      expect(manifest.config).not.toHaveProperty("jobsDashboard");
+    }
+    const app = launch(cwd, [command, "--env", profile], {});
+    const links = () => app.output().match(/http:\/\/127\.0\.0\.1:\d+\/#\w{64}/g) ?? [];
+    await expect.poll(() => links().length).toBe(1);
+    const registry = /\[dashboard\] registry (\w+) (\w+) (\d+)/.exec(app.output());
+    expect(registry?.slice(1, 3)).toEqual([profile, mode]);
+    expect(app.output()).toContain(`${access} · Local`);
+    expect(app.output()).toContain(visibility);
+    const { origin } = new URL(links()[0]!);
+    expect((await fetch(origin)).status).toBe(200);
+    expect((await fetch(origin + "/snapshot")).status).toBe(401);
+    const write = await fetch(origin + "/actions", { method: "POST", headers: { origin } });
+    expect(write.status).toBe(actions ? 401 : 405);
+    if (command === "dev") {
+      await writeFile(
+        join(cwd, "src/server/worker.ts"),
+        'console.log("reloaded"); setInterval(() => {}, 1000);',
+      );
+      await expect.poll(app.output).toContain("reloaded");
+      expect(links()).toHaveLength(1);
+      expect((await fetch(origin)).status).toBe(200);
+    }
+    app.child.kill("SIGTERM");
+    await once(app.child, "exit");
+    expect(() => process.kill(Number(registry![3]), 0)).toThrow(
+      expect.objectContaining({ code: "ESRCH" }),
+    );
+  },
+);
+
+test.each([
+  ["dev", "production", { dev: true }],
+  ["preview", "prod", { preview: { actions: true, payloads: true } }],
+  ["dev", "development", { dev: false }],
+  ["dev", "development", { preview: true }],
+  ["preview", "development", { dev: true }],
+] as const)("%s skips the dashboard for %s with %j", async (command, profile, jobsDashboard) => {
+  const cwd = await project({
+    "stack.config.ts": `export default ${JSON.stringify({ jobsDashboard })};`,
+    "src/server/worker.ts": 'console.log("worker-ready"); await Bun.sleep(350); process.exit(9);',
+    "src/server/jobs.ts": 'await Bun.write("registry-loaded", "yes");',
+  });
+  if (command === "preview") expect(run(cwd, ["build"]).status).toBe(0);
+  const result = run(cwd, [command], { APP_ENV: profile });
+  expect(result.status, result.stderr).toBe(9);
+  expect(result.stdout).toContain("worker-ready");
+  expect(result.stderr + result.stdout).not.toContain("[dashboard]");
+  expect(await Bun.file(join(cwd, "registry-loaded")).exists()).toBe(false);
+});
+
+test("dashboard startup failure leaves the application running", async () => {
+  const cwd = await project({
+    "stack.config.ts": "export default { jobsDashboard: { dev: true } };",
+    "src/server/worker.ts": 'console.log("worker-ready"); setInterval(() => {}, 1000);',
+    "src/server/jobs.ts":
+      'export const jobs = { connection: { host: "redis.example" }, queues: { mail: { name: "mail", jobs: {} } } };',
+  });
+  const app = launch(cwd, ["dev"], {});
+  await expect.poll(app.output).toContain("Non-local Redis requires --remote");
+  await writeFile(
+    join(cwd, "src/server/worker.ts"),
+    'console.log("still-running"); setInterval(() => {}, 1000);',
+  );
+  await expect.poll(app.output).toContain("still-running");
+});
+
 test.each(["start", "preview"])(
   "%s serves built frontend-only assets and staging values without backend credentials or sources",
   async (command) => {
