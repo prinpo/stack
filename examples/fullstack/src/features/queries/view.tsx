@@ -1,7 +1,9 @@
+import { isStructuredApiError } from "@prinpo/stack/logger/client";
 import { useInfiniteQuery, useMutation, useQuery } from "@prinpo/stack/query";
 import { type FormEvent } from "react";
 
 import { eden, queryClient } from "../../client";
+import { FormatMessageForm } from "./format-message-form";
 
 export const greetingInput = { name: "Stack" };
 
@@ -61,6 +63,7 @@ export function Queries() {
       <p role="status" aria-live="polite">
         {echo.isError ? "The API could not accept the message." : echo.data?.message}
       </p>
+      <FormatMessageForm />
       <h3>Load the connection in pages</h3>
       <button type="button" disabled={failure.isPending} onClick={() => failure.mutate()}>
         Try a structured API error
@@ -92,4 +95,3 @@ export function Queries() {
     </section>
   );
 }
-import { isStructuredApiError } from "@prinpo/stack/logger/client";

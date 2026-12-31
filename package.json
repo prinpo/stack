@@ -27,6 +27,10 @@
     "./src/jobs/bun-redis.ts"
   ],
   "exports": {
+    "./forms": "./src/forms.ts",
+    "./forms/elysia": "./src/forms/elysia.ts",
+    "./forms/typebox": "./src/forms/typebox.ts",
+    "./forms/zod": "./src/forms/zod.ts",
     "./config": "./src/config.ts",
     "./jobs": "./src/jobs.ts",
     "./jobs/client": "./src/jobs/client.ts",
