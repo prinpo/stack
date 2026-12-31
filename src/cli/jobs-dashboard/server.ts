@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 
+import { changeJob } from "./actions";
 import { inspect, selection } from "./inspect";
 import { describeQueues, loadRegistry, redisTarget } from "./registry";
 
@@ -9,7 +10,7 @@ const headers = {
   "X-Content-Type-Options": "nosniff",
   "Cross-Origin-Resource-Policy": "same-origin",
   "Content-Security-Policy":
-    "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    "default-src 'none'; img-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
 };
 
 export async function startDashboard({
@@ -18,38 +19,35 @@ export async function startDashboard({
   path,
   remote,
   payloads,
+  actions,
 }: {
   profile: string;
   port: number;
   path: string;
   remote: boolean;
   payloads: boolean;
+  actions: boolean;
 }) {
   const jobs = await loadRegistry(path, profile, remote);
   const registry = describeQueues(jobs.queues);
   const target = redisTarget(jobs.connection, remote, process.env.STACK_JOBS_DASHBOARD_REDIS_URL);
-  const { database, transport } = target;
+  const { database, transport, redisUri } = target;
   const token = randomBytes(32).toString("hex");
   const asset = (file: string) => Bun.file(new URL(file, import.meta.url)).text();
   const assets = new Map([
     ["/", [await asset("index.html"), "text/html"]],
-    ["/dashboard.css", [await asset("dashboard.css"), "text/css"]],
-    [
-      "/dashboard.js",
-      [
-        new Bun.Transpiler({ loader: "ts", target: "browser" }).transformSync(
-          await asset("dashboard.ts"),
-        ),
-        "text/javascript",
-      ],
-    ],
+    ["/prinpo-light.svg", [await asset("prinpo-light.svg"), "image/svg+xml"]],
+    ["/prinpo-dark.svg", [await asset("prinpo-dark.svg"), "image/svg+xml"]],
+    ["/dashboard.css", [await asset("../../generated/dashboard.css"), "text/css"]],
+    ["/dashboard.js", [await asset("../../generated/dashboard.js"), "text/javascript"]],
   ]);
   let requests = 0;
+  let writing = false;
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port,
     development: false,
-    maxRequestBodySize: 1024,
+    maxRequestBodySize: actions ? 256 * 1024 : 1024,
     async fetch(request, server) {
       const url = new URL(request.url);
       const host = "127.0.0.1:" + server.port;
@@ -62,6 +60,29 @@ export async function startDashboard({
         (site && site !== "none" && site !== "same-origin")
       )
         return reject(403);
+      if (actions && request.method === "POST" && url.pathname === "/actions") {
+        if (origin !== "http://" + host) return reject(403);
+        if (request.headers.get("authorization") !== "Bearer " + token) return reject(401);
+        if (request.headers.get("content-type") !== "application/json") return reject(415);
+        if (writing) return reject(429);
+        writing = true;
+        try {
+          const body = await request.json().catch(() => null);
+          const result = await changeJob(
+            target,
+            registry,
+            jobs.queues,
+            jobs.prefix ?? "bull",
+            payloads,
+            body,
+          );
+          return typeof result === "number" ? reject(result) : Response.json(result, { headers });
+        } catch {
+          return reject(503);
+        } finally {
+          writing = false;
+        }
+      }
       if (request.method !== "GET") return reject(405);
       const file = assets.get(url.pathname);
       if (file)
@@ -77,7 +98,7 @@ export async function startDashboard({
       try {
         const data = await inspect(target, registry, jobs.prefix ?? "bull", payloads, query);
         return Response.json(
-          { ...data, profile, remote, payloads, database, transport },
+          { ...data, profile, remote, payloads, actions, database, transport, redisUri },
           { headers },
         );
       } catch {
@@ -88,7 +109,7 @@ export async function startDashboard({
     },
   });
   console.log(
-    `Read only · ${remote ? "Remote enabled" : "Local"} · ${transport} · DB ${database} · Payloads ${payloads ? "visible (sensitive)" : "hidden"}`,
+    `${actions ? "Actions enabled" : "Read only"} · ${remote ? "Remote enabled" : "Local"} · ${transport} · DB ${database} · Payloads ${payloads ? "visible (sensitive)" : "hidden"}`,
   );
   console.log(`Private link (do not share)  ${server.url.href}#${token}`);
 }

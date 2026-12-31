@@ -125,10 +125,13 @@ export function redisTarget(connection: RedisOptions, remote: boolean, override?
     throw new Error("Non-local Redis requires --remote and TLS or a loopback tunnel.");
   if (!local && (url.protocol !== "rediss:" || options.tls?.rejectUnauthorized === false))
     throw new Error("Use rediss:// with certificate verification or a secure loopback tunnel.");
+  const database = socket ? 0 : Number(url.pathname.slice(1));
+  const mask = url.username || url.password ? "••••:••••@" : "";
   return {
+    redisUri: socket ? "redis+unix:///••••" : `${url.protocol}//${mask}${url.host}/${database}`,
     url: url.href,
     tls: options.tls,
-    database: socket ? 0 : Number(url.pathname.slice(1)),
+    database,
     transport: socket ? "Unix socket" : url.protocol === "rediss:" ? "TLS" : "Loopback",
   };
 }

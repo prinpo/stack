@@ -22,6 +22,10 @@ const dashboard = defineCommand({
       description:
         "Allow remote Redis, a non-development profile or STACK_JOBS_DASHBOARD_REDIS_URL",
     },
+    actions: {
+      type: "boolean",
+      description: "Allow job changes in this private dashboard session",
+    },
     payloads: {
       type: "boolean",
       description: "Expose sensitive job inputs, outputs, options, errors and logs to this session",
@@ -35,7 +39,7 @@ const dashboard = defineCommand({
     const { values, rest } = takeOptions(
       rawArgs,
       ["registry", "port", "env"],
-      ["remote", "payloads"],
+      ["remote", "payloads", "actions"],
     );
     if (rest.length)
       throw new Error(
@@ -61,6 +65,7 @@ const dashboard = defineCommand({
       ),
       remote: !!values.remote,
       payloads: !!values.payloads,
+      actions: !!values.actions,
     });
   },
 });
