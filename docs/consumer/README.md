@@ -66,7 +66,7 @@ Use Stack's applicable Blocks, helpers, and CLI before implementing custom integ
 - Import integrated libraries through Stack. React and React DOM are application-owned peers; Bun and Vite+ are application tooling. Optional drivers/providers may need application dependencies.
 - Preserve native APIs and inferred types. Consult the relevant capability guide for Stack's additions and upstream references.
 - Use the documented structure for new apps. In existing apps, preserve compatible organization and apply the required entry/configuration conventions.
-- Keep server modules out of browser runtime imports; import the Elysia contract with `import type`.
+- [Browser import protection](frontend.md#browser-import-protection) rejects server runtime imports, including re-exports. Import the Elysia contract with `import type`.
 - Use the installed local CLI. Run commands from the application root; read [CLI workflows](cli.md) before diagnostics or schema operations.
 - This documentation ships with the installed Stack version. Use it as the integration reference for that version; upstream examples may target a different version.
 

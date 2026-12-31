@@ -63,6 +63,46 @@ The preset uses `src/` as Vite's root, with these defaults:
 
 Native Vite options remain available. Keep `dist/client/` for the standard Stack CLI production lifecycle; lower-level custom deployments own any alternate output layout. Environment schema discovery remains application-relative despite Vite's `src/` root. Read [environment guidance](env.md) before adding browser configuration; the preset already installs Stack's environment plugin.
 
+## Browser import protection
+
+The `stack()` preset rejects server runtime imports by default, including in frontend-only apps. Development checks modules as Vite processes them, including hot updates. A lazy route may first report an error when you visit it. Run `bun run build` to check all reachable chunks, including split route components and web workers.
+
+Stack follows Vite resolution through aliases, linked workspace source, re-exports and literal dynamic imports. It also checks raw imports and literal `new URL("./file", import.meta.url)` asset references. The following modules are server-only.
+
+- Application and workspace `src/server/` trees, `src/server.ts` and files such as `billing.server.ts` or `mail.server.tsx`. Only the final suffix before the extension marks a file. A flat route such as `admin.server.status.tsx` remains valid.
+- Files under `env/server/` and the server schema path selected with `api.serverEnv`.
+- Generated files under `src/env-gen/` except local accessors declared by the app's public [client schema](env.md). Custom client filenames work. Use the client accessor for public settings.
+- Server and tooling imports from Stack, including `/server`, `/openapi`, `/database` and its subpaths, `/jobs` (including `/jobs/client`), server auth and logger APIs, `/email` and its adapters, `/forms/elysia`, `/browser-log`, `/env/server`, `/env/defaults`, `/env/vite`, `/i18n/server`, `/config` and `/vite`. Use browser exports such as `@prinpo/stack/client`, `/query`, `/env`, `/auth/client`, `/auth/react`, `/logger/client`, `/forms`, `/forms/zod` and `/forms/typebox`.
+- Bun and Node built-ins imported by application code.
+
+For example, a barrel that re-exports both a form schema and a server handler can produce this error even when the UI only uses the schema.
+
+```text
+Server-only import in browser code: ../server/app
+Import chain: src/main.tsx -> src/shared/index.ts -> src/server/app.ts
+```
+
+Remove the runtime re-export. In `src/shared/index.ts`, export the contract as a type and keep the shared value in a module that both sides can import.
+
+```ts
+export type { App } from "../server/app";
+export { profileSchema } from "./profile-schema";
+```
+
+In browser code use the inferred [Eden contract](backend.md) for API calls.
+
+```ts
+import { treaty } from "@prinpo/stack/client";
+
+import type { App } from "./shared";
+
+export const api = treaty<App>(window.location.origin);
+```
+
+Use whole-statement `import type` and `export type` for server contracts. With verbatim module syntax, inline type specifiers can leave a side-effect import. Keep runtime dependencies out of the entire shared module, including unused re-exports.
+
+This check covers imports that Vite resolves in its browser graph. Native Bun servers and workers can still import shared values and browser-compatible clients. Stack does not apply a reverse ban on `*.client.*` in Bun. Files copied as public assets, arbitrary computed URLs, prebuilt library internals and unrelated build tools are outside this check. Keep secrets in server configuration and enforce authorization in the backend.
+
 ## Browser entry and mounting
 
 `src/index.html` must contain `#root` for the mounting helper. Its module URL is `/main.tsx`, since Vite's root is already `src/`:

@@ -13,7 +13,7 @@ const cliTests = [
   "jobs-workers",
 ];
 const envTests = ["env-build", "env-files", "env-runtime", "env-server", "env-vite"];
-const viteTests = ["browser-log-dev", "env-vite", "vite", "vite-cleanup"];
+const viteTests = ["browser-log-dev", "env-vite", "import-protection", "vite", "vite-cleanup"];
 const jobsTests = ["jobs", "jobs-lifecycle", "jobs-regressions", "jobs-workers"];
 
 // These tests read inputs at runtime or start another process. Match specific inputs first.
@@ -32,7 +32,7 @@ const runtimeInputs: [RegExp, string[]][] = [
     ["auth-startup", ...envTests, ...cliTests],
   ],
   [
-    /^src\/(?:vite(?:-tooling)?|router-generator|react)\.tsx?$|^scripts\/generate-vite\.ts$|^tests\/test-utils\/vite-server\.ts$/,
+    /^src\/(?:vite(?:-tooling)?|import-protection|router-generator|react)\.tsx?$|^scripts\/generate-vite\.ts$|^tests\/test-utils\/vite-server\.ts$/,
     [...viteTests, "cli", "cli-compose", "package-release"],
   ],
   [/^src\/browser-log\/preload\.ts$/, ["browser-log", "browser-log-dev"]],
