@@ -57,24 +57,37 @@ export function assertNewVersion(version: string, publishedVersions: string[]) {
     );
 }
 
+function nightlyTarget({ stableVersion, publishedVersions }: ReleaseRequest, override?: string) {
+  const [major, minor, patch] = stableVersion.split(".");
+  let minimum = `${major}.${minor}.${BigInt(patch!) + 1n}`;
+  // Check bookkeeping before a higher nightly target can mask a stale manifest.
+  assertNewVersion(minimum, publishedVersions);
+  for (const published of publishedVersions) {
+    if (!nightlyVersion.test(published)) continue;
+    const base = published.split("-")[0]!;
+    if (compareNormal(base, minimum) > 0) minimum = base;
+  }
+  if (override && compareNormal(override, minimum) < 0)
+    throw new Error(`Nightly target must be at least ${minimum}`);
+  return override || minimum;
+}
+
 export function planRelease(request: ReleaseRequest) {
   if (!normalVersion.test(request.stableVersion)) throw new Error("Invalid last stable version");
   const override = request.versionOverride?.trim();
+  if (override && !normalVersion.test(override))
+    throw new Error("Version override must be a plain x.y.z version");
   let version: string;
   if (request.channel === "nightly") {
-    if (override) throw new Error("The stable version override is supported only for latest");
-    const [major, minor, patch] = request.stableVersion.split(".");
-    const target = `${major}.${minor}.${BigInt(patch!) + 1n}`;
+    const target = nightlyTarget(request, override);
     version = `${target}-nightly.${new Date(request.date).toISOString().slice(0, 10).replaceAll("-", "")}.${request.runNumber}`;
   } else {
     const nightly = request.nightlyTag?.startsWith("v") ? request.nightlyTag.slice(1) : "";
     if (!nightlyVersion.test(nightly))
       throw new Error("Select a successful nightly before releasing latest");
     version = override || nightly.split("-")[0]!;
-    if (!normalVersion.test(version))
-      throw new Error("Stable version override must be a plain x.y.z version");
+    assertNewVersion(version, [...request.publishedVersions, request.stableVersion]);
   }
-  assertNewVersion(version, [...request.publishedVersions, request.stableVersion]);
   return { channel: request.channel, version, tag: `v${version}` };
 }
 

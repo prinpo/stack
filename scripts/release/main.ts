@@ -59,7 +59,7 @@ async function resolveRelease() {
     date: run.created_at,
     runNumber: process.env.GITHUB_RUN_NUMBER!,
     nightlyTag,
-    versionOverride: process.env.STABLE_VERSION_OVERRIDE,
+    versionOverride: process.env.RELEASE_VERSION_OVERRIDE,
   });
   await Bun.write(
     metadataPath,
