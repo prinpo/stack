@@ -62,14 +62,16 @@ For local packages, include assets under `src`, `lib`, `dist`, `assets` or `publ
 
 ### Example deployment sizes
 
-On Linux x64 with Bun 1.4.5, the same example builds measured as follows in decimal MB. The baseline at `feced1c` already omitted Stack’s build tools. The first three apps use an installed tarball from the [monorepo example](https://github.com/prinpo/stack/tree/main/examples/monorepo). The [fullstack example](https://github.com/prinpo/stack/tree/main/examples/fullstack) uses the source link with managed SQLite migrations, auth, OpenAPI, translations and a jobs worker.
+These Linux x64 measurements use Bun 1.4.5 and `stack build --standalone`. Both totals count the complete deployment in decimal MB. The baseline at `feced1c` already excluded Stack’s build tools. The current build traces runtime dependencies. The client column is part of the current total, and reductions use unrounded bytes.
 
-| App              | Baseline standalone | Optimized standalone | Client included |
-| ---------------- | ------------------: | -------------------: | --------------: |
-| Gallery          |              119.00 |                16.46 |            0.30 |
-| API              |              118.70 |                10.68 |               — |
-| Shop with worker |              119.00 |                19.31 |            0.30 |
-| Fullstack        |              218.44 |                56.08 |            0.62 |
+| App              | Baseline MB | Current MB | Reduction | Client MB |
+| ---------------- | ----------: | ---------: | --------: | --------: |
+| Gallery          |      118.99 |      16.55 |     86.1% |      0.30 |
+| API              |      118.70 |      10.78 |     90.9% |         — |
+| Shop with worker |      119.00 |      19.40 |     83.7% |      0.30 |
+| Fullstack        |      218.44 |      57.71 |     73.6% |      0.63 |
+
+The first three apps use an installed tarball from the [monorepo example](https://github.com/prinpo/stack/tree/main/examples/monorepo). The [fullstack example](https://github.com/prinpo/stack/tree/main/examples/fullstack) uses the source link with managed SQLite migrations, Auth, OpenAPI, translations and a jobs worker. Its current build also includes shared form validation and SMTP delivery through Nodemailer. None of the other three deployments includes Nodemailer. The [jobs dashboard](jobs-dashboard.md) runs from the source app and its assets stay out of all four deployments.
 
 For example, the baseline gallery carried the TypeScript compiler and Drizzle ORM through unused integrations. In the fullstack build, the pinned Kit package alone went from 99.68 MB to 7.09 MB by keeping the migration executable and package entry points. Your packages, platform, scripts and migration history affect the result.
 
