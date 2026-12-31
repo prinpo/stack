@@ -66,10 +66,10 @@ These Linux x64 measurements use Bun 1.4.5 and `stack build --standalone`. Both 
 
 | App              | Baseline MB | Current MB | Reduction | Client MB |
 | ---------------- | ----------: | ---------: | --------: | --------: |
-| Gallery          |      118.99 |      16.55 |     86.1% |      0.30 |
-| API              |      118.70 |      10.78 |     90.9% |         — |
-| Shop with worker |      119.00 |      19.40 |     83.7% |      0.30 |
-| Fullstack        |      218.44 |      57.71 |     73.6% |      0.63 |
+| Gallery          |      118.99 |      16.56 |     86.1% |      0.30 |
+| API              |      118.70 |      10.79 |     90.9% |         — |
+| Shop with worker |      119.00 |      19.41 |     83.7% |      0.30 |
+| Fullstack        |      218.44 |      57.72 |     73.6% |      0.63 |
 
 The first three apps use an installed tarball from the [monorepo example](https://github.com/prinpo/stack/tree/main/examples/monorepo). The [fullstack example](https://github.com/prinpo/stack/tree/main/examples/fullstack) uses the source link with managed SQLite migrations, Auth, OpenAPI, translations and a jobs worker. Its current build also includes shared form validation and SMTP delivery through Nodemailer. None of the other three deployments includes Nodemailer. The [jobs dashboard](jobs-dashboard.md) runs from the source app and its assets stay out of all four deployments.
 
