@@ -92,7 +92,8 @@ function renderJobs(jobs: Job[], queue: Queue) {
       (job) => `<tr>
     <td><button class="job" data-key="job-${escape(job.id)}" data-id="${escape(job.id)}"><strong>${escape(job.name)}</strong><code>${escape(job.id)}</code></button></td>
     <td>${badge(job.state)}</td><td>${progress(job)}</td>
-    <td data-field="Attempts">${job.attemptsStarted} / ${job.attempts ?? "—"}</td>
+    <td data-field="Attempts / limit">${job.attemptsMade} / ${job.attempts ?? "—"}</td>
+    <td data-field="Starts">${job.attemptsStarted}</td>
     <td data-field="Duration">${elapsed(job)}</td>
     <td data-field="Enqueued" title="${time(job.created)}">${duration(snapshot!.time - job.created)} ago</td>
   </tr>`,
@@ -101,7 +102,10 @@ function renderJobs(jobs: Job[], queue: Queue) {
   render(
     "rows",
     matches.length
-      ? table(["Job / ID", "State", "Progress", "Starts / limit", "Duration", "Enqueued"], rows)
+      ? table(
+          ["Job / ID", "State", "Progress", "Attempts / limit", "Starts", "Duration", "Enqueued"],
+          rows,
+        )
       : search
         ? empty("No matches on this page", "Try another state or use Open ID for an exact lookup.")
         : empty(

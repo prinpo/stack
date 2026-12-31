@@ -3,6 +3,7 @@ import { RedisClient } from "bun";
 import { spawnSync } from "node:child_process";
 import { mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 
 import type { Snapshot } from "../src/cli/jobs-dashboard/inspect";
@@ -262,5 +263,72 @@ test("remote observation follows a live worker across retries and atomic complet
     expect(delayed.job?.payload?.input).toBe("[omitted: size limit]");
   } finally {
     await worker.close();
+  }
+}, 20000);
+
+test("indirect production registry imports cannot start applications or run managed migrations", async () => {
+  const root = await createTestDirectory("dashboard-production");
+  try {
+    const directory = join(root, "migrations/20261105000000_initial");
+    await mkdir(directory, { recursive: true });
+    await writeFile(join(directory, "migration.sql"), "CREATE TABLE sentinel (id INTEGER);");
+    await writeFile(
+      join(root, "drizzle.config.ts"),
+      `
+      import { writeFileSync } from "node:fs";
+      import { defineConfig } from "@prinpo/stack/database";
+      writeFileSync("migration-sentinel","migration config evaluated");
+      export default defineConfig({dialect:"sqlite",schema:"./schema.ts",dbCredentials:{url:"sqlite://sentinel.sqlite"}});
+    `,
+    );
+    await writeFile(join(root, "schema.ts"), "export {};");
+    await writeFile(
+      join(root, "stack.config.ts"),
+      `
+      import {writeFileSync} from "node:fs";
+      writeFileSync("startup-sentinel","startup policy loaded");
+      export default { database:"managed" };
+    `,
+    );
+    await writeFile(join(root, "registry.ts"), 'import "./indirect";');
+    for (const startup of [
+      "await startServer(async()=>{touch();throw Error()})",
+      "await startFrontend()",
+      `await import(${JSON.stringify(pathToFileURL(resolve("src/cli/preview-migrate.ts")).href)})`,
+      "serveApp({listen:touch},{isProduction:false})",
+      "await startJobs({decorator:{__prinpoJobsLifecycle:{start:touch}}})",
+    ]) {
+      await writeFile(
+        join(root, "indirect.ts"),
+        `
+        import {startServer,startFrontend,serveApp} from "@prinpo/stack/server";
+        import {startJobs} from "@prinpo/stack/jobs/elysia";
+        import {writeFileSync} from "node:fs";
+        const touch=()=>writeFileSync("startup-sentinel","started");
+        if(process.env.NODE_ENV==="production" && process.env.APP_ENV==="production"){
+          writeFileSync("entered","yes");
+          ${startup};
+        }
+      `,
+      );
+      const result = spawnSync(
+        command[0],
+        [...command.slice(1), "--remote", "--env", "production", "--registry", "registry.ts"],
+        {
+          cwd: root,
+          env: { ...env(true), _STACK_DATABASE_BUILT: "0" },
+          encoding: "utf8",
+          timeout: 5000,
+        },
+      );
+      expect(result.status, result.stderr).toBe(1);
+      expect(result.stderr).toContain("registry");
+      expect(await Bun.file(join(root, "entered")).text()).toBe("yes");
+      await rm(join(root, "entered"));
+      for (const path of ["migration-sentinel", "sentinel.sqlite", "startup-sentinel"])
+        expect(await Bun.file(join(root, path)).exists(), startup + " touched " + path).toBe(false);
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
   }
 }, 20000);
