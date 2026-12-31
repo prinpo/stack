@@ -11,6 +11,7 @@ import type {
   RunOptions,
 } from "./types";
 
+import { assertStartupAllowed } from "../startup-guard";
 import { duration } from "../timeouts";
 import { type CancelWait, awaitCompletion } from "./completion";
 import { JobsTimeoutError, beforeDeadline } from "./deadline";
@@ -40,8 +41,7 @@ function createRuntime<Q extends QueueDefinitions>(
   mode: "producer" | "worker" | "check",
   onFailure?: (error: Error) => void,
 ): JobsRuntime<Q> {
-  if (process.env._STACK_JOBS_DASHBOARD === "1")
-    throw new Error("Cannot start jobs from a dashboard registry. Import only definitions.");
+  assertStartupAllowed();
   const names = new Set<string>();
   for (const [alias, definition] of Object.entries(options.queues)) {
     if (alias === "then")

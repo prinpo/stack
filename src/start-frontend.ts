@@ -5,9 +5,11 @@ import { hasProductionDatabase, migrateProductionDatabase } from "./database/sta
 import { injectClientEnv } from "./env/html";
 import { loadServerEnv, readClientEnv, readServerConnection } from "./env/server";
 import { createSpaHandler, isApiPath } from "./spa";
+import { assertStartupAllowed } from "./startup-guard";
 
 /** Serve a built SPA with startup-only public configuration, without an Elysia app. */
 export async function startFrontend() {
+  assertStartupAllowed();
   const database = await hasProductionDatabase();
   const config = database ? await loadServerEnv({ client: false }) : await readServerConnection();
   if (database) await migrateProductionDatabase();

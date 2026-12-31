@@ -10,6 +10,7 @@ const cliTests = [
   "cli-init",
   "database",
   "jobs-dashboard",
+  "jobs-dashboard-ui",
   "jobs-lifecycle",
   "jobs-workers",
 ];

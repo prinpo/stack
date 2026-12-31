@@ -4,6 +4,7 @@ import { pathToFileURL } from "node:url";
 import type { DatabasePolicy } from "../config/schema";
 
 import { readStackConfig } from "../config/load";
+import { assertStartupAllowed } from "../startup-guard";
 import { builtDatabase, databaseConfig, inspectDatabase } from "./files";
 import { runDevelopmentMigration, runKit } from "./kit";
 
@@ -44,6 +45,7 @@ export async function migrateDevelopmentDatabase(
 
 /** Startup gate shared by backend and frontend-only production serving. */
 export async function migrateProductionDatabase(signal?: AbortSignal) {
+  assertStartupAllowed();
   const built = process.env._STACK_DATABASE_BUILT === "1";
   const database = await productionDatabase(built);
   if (!database) return;

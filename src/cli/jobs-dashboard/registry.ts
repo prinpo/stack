@@ -24,6 +24,7 @@ export async function loadRegistry(path: string, profile: string, remote: boolea
   const env: NodeJS.ProcessEnv = environment(profile, remote ? "production" : "development");
   for (const key of Object.keys(process.env)) if (!(key in env)) delete process.env[key];
   Object.assign(process.env, env);
+  process.env._STACK_JOBS_DASHBOARD = "1";
   try {
     await loadServerEnv({ client: false });
   } catch {
@@ -31,13 +32,12 @@ export async function loadRegistry(path: string, profile: string, remote: boolea
       "Cannot load server settings. Check the selected --env profile with stack env.",
     );
   }
-  process.env._STACK_JOBS_DASHBOARD = "1";
   let jobs: CreateJobsOptions<QueueDefinitions>;
   try {
     jobs = (await import(pathToFileURL(file).href)).jobs;
   } catch {
     throw new Error(
-      "Cannot import the registry. Check its imports and server settings. Pass the definitions module, never the worker entry.",
+      "Cannot import the registry. Check its imports and server settings. Pass only definitions, never a server or worker entry.",
     );
   }
   if (!jobs?.queues || !Object.keys(jobs.queues).length)

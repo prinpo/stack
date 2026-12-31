@@ -1,4 +1,5 @@
 import { injectedEnvironment } from "../env/environment";
+import { assertStartupAllowed } from "../startup-guard";
 import { duration } from "../timeouts";
 
 export const jobsLifecycle = "__prinpoJobsLifecycle";
@@ -24,6 +25,7 @@ export function configuredJobsShutdownTimeout() {
 }
 
 export async function startApplicationJobs(app: Host) {
+  assertStartupAllowed();
   await installed(app)?.start();
 }
 export async function closeApplicationJobs(app: Host) {

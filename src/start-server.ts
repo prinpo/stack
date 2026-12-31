@@ -13,6 +13,7 @@ import {
   startApplicationJobs,
 } from "./jobs/lifecycle";
 import { type ServeAppPluginsOptions, serveAppPlugin } from "./serve-app";
+import { assertStartupAllowed } from "./startup-guard";
 import { duration, shutdownDeadline } from "./timeouts";
 
 export type StartServerOptions<App extends AnyElysia = AnyElysia> = ServeAppPluginsOptions & {
@@ -28,6 +29,7 @@ export async function startServer<App extends AnyElysia>(
   loadApplication: () => Promise<{ app: App }>,
   { env, onStop, shutdownTimeoutMs = 30_000, ...options }: StartServerOptions<App> = {},
 ): Promise<App> {
+  assertStartupAllowed();
   duration(shutdownTimeoutMs, "shutdownTimeoutMs", true);
   const selected = process.env._SERVE_CLIENT === "0" ? { ...env, client: false as const } : env;
   const acquired = Promise.withResolvers<App | undefined>();
