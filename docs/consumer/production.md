@@ -40,7 +40,7 @@ When root `drizzle.config.ts` enables the managed database, build requires exist
 
 ## Standalone directory
 
-Run `bun run build --standalone` with a `"build": "stack build"` script, or run `bunx --no-install stack build --standalone`. Install the workspace first. Declare Stack and the packages your app imports at runtime in `dependencies`. Stack supplies Varlock for local generated accessors. [Regenerate older modules](migration-0.1.2.md#regenerate-environment-accessors) that import `varlock/env` directly. Build shared packages first if their exports point to compiled output.
+Run `bun run build --standalone` with a `"build": "stack build"` script, or run `bunx --no-install stack build --standalone`. Install the workspace first. Declare Stack and the packages your app imports at runtime in `dependencies`. Stack supplies Varlock for local generated accessors. [Regenerate older modules](upgrades/README.md) that import `varlock/env` directly. Build shared packages first if their exports point to compiled output.
 
 Copy the entire `dist/standalone/` directory, preserving relative symlinks, to a host with Bun and a matching operating system and architecture. From that directory run `bun run start` for HTTP or `bun run worker` for the worker. No workspace checkout or install step is needed. A container can use `COPY --from=build /repo/apps/shop/dist/standalone/ /app/` with `WORKDIR /app`.
 

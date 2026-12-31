@@ -21,7 +21,7 @@ Stack integrates Varlock for schema-driven configuration, typed access, static b
 | `@prinpo/stack/env/vite`     | `varlockVitePlugin` and `VarlockVitePluginOptions` for custom browser tooling              |
 | `@prinpo/stack/env/defaults` | Stack's owned environment schema asset; normally included automatically                    |
 
-Prefer a local generated `ENV` accessor for application settings. With `exposeEnv=local`, Stack generates a typed module that imports the native proxy through `@prinpo/stack/env`. Application code imports the generated module. Stack supplies Varlock, including in isolated installs and standalone builds. Optional provider plugins and their authentication setup belong to the application. [Regenerate 0.1.2 accessors](migration-0.1.2.md#regenerate-environment-accessors) before removing a direct Varlock dependency.
+Prefer a local generated `ENV` accessor for application settings. With `exposeEnv=local`, Stack generates a typed module that imports the native proxy through `@prinpo/stack/env`. Application code imports the generated module. Stack supplies Varlock, including in isolated installs and standalone builds. Optional provider plugins and their authentication setup belong to the application. [Regenerate older accessors](upgrades/README.md) before removing a direct Varlock dependency.
 
 ## Schemas, values, and typed access
 
@@ -42,7 +42,7 @@ CLIENT_PUBLIC_STATIC=
 CLIENT_PUBLIC_DYNAMIC=
 ```
 
-For server schema generation, use `@generateTsTypes(path=../../src/env-gen/server.ts, exposeEnv=local, icons=false)`. Paths are relative to the declaring schema file and must be literal destinations inside `src/env-gen/`. Filenames/subdirectories inside that directory are application-owned. Stack validates destinations before resolution or generation, including `env load`, `env run`, `env codegen`, runtime startup, and builds. Edit schema files and regenerate; exclude generated modules from linting and formatting.
+For server schema generation, see the [server schema example](env.md#server-schema-example). Paths are relative to the declaring schema file and must be literal destinations inside `src/env-gen/`. Filenames/subdirectories inside that directory are application-owned. Stack validates destinations before resolution or generation, including `env load`, `env run`, `env codegen`, runtime startup, and builds. Edit schema files and regenerate; exclude generated modules from linting and formatting.
 
 ```ts
 import { ENV } from "./env-gen/client";
@@ -63,6 +63,18 @@ Values live beside the relevant schema:
 | `.env.local`           | Native shared local override; prefer profile-specific local files to keep development values out of production |
 
 Varlock applies schema defaults, `.env`, `.env.local`, profile values, profile-local values, then genuine process overrides in increasing precedence. Declare credentials in the server schema before supplying values. Host-mounted secret files can use server `.env.production.local`; process overrides are also supported. Disable Bun's automatic dotenv loading with top-level `env = false` in `bunfig.toml` so Varlock owns precedence.
+
+## Server schema example
+
+To generate a local server accessor, put this in `env/server/.env.schema` and run `bunx --no-install stack env codegen --server`.
+
+```dotenv
+# @generateTsTypes(path=../../src/env-gen/server.ts, exposeEnv=local, icons=false)
+# ---
+
+# @public @dynamic
+SERVICE_LABEL=shop
+```
 
 ## Exposure and static/dynamic classification
 

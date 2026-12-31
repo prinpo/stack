@@ -13,8 +13,8 @@ test("a packed Stack release works outside the workspace, including its CLI and 
   try {
     const tarball = await preparePackage(resolve("."), output, "0.1.0-nightly.20261101.42");
     const files = command(["tar", "-tzf", tarball], output).split("\n");
-    expect(files).toContain("package/docs/consumer/README.md");
-    expect(files).toContain("package/docs/consumer/capabilities.md");
+    const docs = [...new Bun.Glob("docs/consumer/**/*.md").scanSync(".")];
+    expect(files).toEqual(expect.arrayContaining(docs.map((file) => `package/${file}`)));
     expect(files).not.toContain("package/docs/README.md");
     expect(command(["tar", "-xOf", tarball, "package/README.md"], output)).toMatch(
       /^# @prinpo\/stack\n/,

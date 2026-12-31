@@ -128,7 +128,7 @@ Commit complete timestamped migration folders, including SQL and snapshots. Revi
 
 On the `development` profile, `stack dev` runs Kit once per session to apply pending migrations after Compose readiness and before any development scripts or application processes. Kit reads the working tree, including uncommitted SQL. Stack skips this step when there are no local migrations. Watched restarts and direct development entry points leave the database alone. With a different profile, use an explicit command such as `stack db migrate --env staging`.
 
-The default `database: "managed"` and `database: { dev: "migrate" }` have the same behavior. Use `database: { dev: "manual" }` to opt out during development while retaining managed builds, preview and production. See the [0.1.5 upgrade guide](migration-0.1.4.md) to remove a redundant pre script.
+The default `database: "managed"` and `database: { dev: "migrate" }` have the same behavior. Use `database: { dev: "manual" }` to opt out during development while retaining managed builds, preview and production. See the [upgrade checklist](upgrades/README.md) to remove a redundant pre script.
 
 | Operation                           | Configuration and effect                                                        |
 | ----------------------------------- | ------------------------------------------------------------------------------- |

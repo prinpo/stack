@@ -6,12 +6,12 @@ topics: [workspace, bun, portless, vite, deployment]
 related:
   title: References
   links:
-    [migration-0.1.2.md, application-patterns.md, cli.md, development.md, env.md, production.md]
+    [upgrades/README.md, application-patterns.md, cli.md, development.md, env.md, production.md]
 ---
 
 # Run Stack apps in a Bun workspace
 
-Use one Bun workspace for dependency management. Give each application its own Stack entries, environment schemas and development command. For existing apps, start with the [migration from 0.1.2](migration-0.1.2.md).
+Use one Bun workspace for dependency management. Give each application its own Stack entries, environment schemas and development command. For existing apps, start with the [upgrade checklist](upgrades/README.md).
 
 ## Workspace root
 

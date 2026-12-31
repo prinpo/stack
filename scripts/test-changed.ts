@@ -61,6 +61,7 @@ const runtimeInputs: [RegExp, string[]][] = [
     /^scripts\/release\//,
     [
       "package-release",
+      "release-documentation",
       "release-finalization",
       "release-policy",
       "release-publication",

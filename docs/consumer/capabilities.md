@@ -10,7 +10,7 @@ related:
       README.md,
       application-patterns.md,
       monorepo.md,
-      migration-0.1.2.md,
+      upgrades/README.md,
       frontend.md,
       backend.md,
       forms.md,
@@ -114,7 +114,7 @@ All command workflows, machine output, flags, help, exit statuses, and diagnosti
 
 ## Build and production
 
-See [standalone directories](production.md#standalone-directory) to deploy one app outside the workspace and [upgrading from 0.1.2](migration-0.1.2.md) for existing apps.
+See [standalone directories](production.md#standalone-directory) to deploy one app outside the workspace and [the upgrade checklist](upgrades/README.md) for existing apps.
 
 [Production](production.md) owns credential-free builds, output manifests, build assets, profile selection, runtime public configuration, startup migrations, frontend-only serving, SPA fallback/API 404 behavior, process handoff, and shutdown. Detailed environment, database, and auth contracts remain in their capability guides.
 

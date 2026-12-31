@@ -15,6 +15,12 @@ The root `package.json.version` records the **last stable release**, not the nex
 
 Nightlies never run on a schedule. Every release request validates a tarball and proceeds to npm publication; there is no prepare-only mode. The UTC date comes from the workflow run's creation time; the final number is GitHub's workflow run number, preserved across job retries. Both channels share a concurrency group, and an active run is never cancelled by a newer request. GitHub may replace an older pending request when several runs queue; check the Actions page before assuming a queued release will execute. Manually pushed tags do not publish.
 
+## Document consumer upgrades
+
+Compare the candidate with the last stable tag. Add one row in ascending target order to the [upgrade checklist](consumer/upgrades/README.md). Mark releases requiring no action there. Otherwise add `docs/consumer/upgrades/X.Y.Z.md` for the target with the usual YAML metadata, conditional actions and checks. Put pre-start warnings first. Keep installation and final verification in the checklist so readers can skip versions.
+
+Link to the checklist from reference docs. The package already includes `docs/consumer` recursively. Keep tested code examples in the relevant reference guide. Run `bun --bun vp test run tests/release-documentation.test.ts tests/package-release.test.ts` to check the index, links and installed package.
+
 ## Publish a nightly
 
 1. Open Actions → Release → Run workflow. Select branch **main** and channel **nightly**. Leave **version** empty; supplying it for a nightly is rejected.

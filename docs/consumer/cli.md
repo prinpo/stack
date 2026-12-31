@@ -22,7 +22,7 @@ For direct execution, `bun --no-env-file` also disables Bun dotenv loading.
 
 ## Initialize a project
 
-For multiple apps follow [the workspace walkthrough](monorepo.md). Existing apps can [upgrade from 0.1.2](migration-0.1.2.md) in place.
+For multiple apps follow [the workspace walkthrough](monorepo.md). Existing apps can [upgrade](upgrades/README.md) in place.
 
 From the parent directory, run `bunx @prinpo/stack init`. It asks for a lowercase unscoped npm package name or a workspace path, then optional Zed/VS Code settings. Both or neither editor can be selected. All prompts finish before files are created.
 
@@ -113,7 +113,7 @@ export default defineConfig({
 });
 ```
 
-For a managed database, `stack dev` applies existing migrations on the `development` profile before the pre script. Use `database: { dev: "manual" }` to keep development migrations explicit. See [upgrading to 0.1.5](migration-0.1.4.md) for existing hooks.
+For a managed database, `stack dev` applies existing migrations on the `development` profile before the pre script. Use `database: { dev: "manual" }` to keep development migrations explicit. See [the upgrade checklist](upgrades/README.md) for existing hooks.
 
 Compose defaults to `managed` for both `dev` and `preview`. Use `start-only` to leave the project running or `external` to manage it independently. `database: "external"` leaves migrations under explicit ownership even if a root `drizzle.config.ts` exists. See [Compose dependencies](development.md#development-compose-dependencies) and [the database lifecycle](database.md#migration-ownership-and-diagnostic-boundaries).
 

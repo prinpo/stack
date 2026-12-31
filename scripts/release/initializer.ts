@@ -207,23 +207,13 @@ console.log(server.url.origin);
     );
     await writeFile(
       join(member, "vite.config.ts"),
-      await documentedExample(
-        packageRoot,
-        "migration-0.1.2.md",
-        "Update URLs and Vite configuration",
-        "ts",
-      ),
+      await documentedExample(packageRoot, "frontend.md", "Vite configuration", "ts"),
     );
     for (const side of ["server", "client"])
       await mkdir(join(member, "env", side), { recursive: true });
     await writeFile(
       join(member, "env/server/.env.schema"),
-      await documentedExample(
-        packageRoot,
-        "migration-0.1.2.md",
-        "Regenerate environment accessors",
-        "dotenv",
-      ),
+      await documentedExample(packageRoot, "env.md", "Server schema example", "dotenv"),
     );
     await writeFile(
       join(member, "env/client/.env.schema"),
