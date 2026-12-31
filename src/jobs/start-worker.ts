@@ -2,6 +2,7 @@ import type { ServerEnvOptions } from "../env/server";
 import type { CreateJobsOptions, QueueDefinitions } from "./types";
 
 import { loadServerEnv } from "../env/server";
+import { shutdownDeadline } from "../timeouts";
 import { jobsCleanupTimeoutMs } from "./lifecycle";
 import { createWorkerRuntime } from "./runtime";
 
@@ -13,7 +14,14 @@ export async function startJobsWorker<const Q extends QueueDefinitions>(
   const check = process.env._STACK_JOBS_CHECK === "1";
   const loading = loadServerEnv({ ...env, client: false })
     .then(load)
-    .then(({ jobs }) => createWorkerRuntime(jobs, check ? "check" : "worker"));
+    .then(({ jobs }) =>
+      createWorkerRuntime(jobs, check ? "check" : "worker", (error) => {
+        if (closing) return;
+        console.error(error);
+        stop(1);
+        return jobs.onError?.(error);
+      }),
+    );
   let host: Awaited<typeof loading> | undefined;
   let closing: Promise<void> | undefined;
   const close = () =>
@@ -27,15 +35,20 @@ export async function startJobsWorker<const Q extends QueueDefinitions>(
     })());
   const stop = (status: number) => {
     if (closing) return;
-    process.exitCode = status;
-    setTimeout(
-      () => process.exit(process.exitCode ?? status),
-      Math.min(2147483647, (host?.shutdownTimeoutMs ?? 30000) + jobsCleanupTimeoutMs),
-    ).unref();
-    void close().catch((error) => {
-      console.error(error);
-      process.exitCode = 1;
-    });
+    const budget = (host?.shutdownTimeoutMs ?? 30_000) + jobsCleanupTimeoutMs;
+    let phase = "worker drain and cleanup";
+    const deadline = shutdownDeadline("Jobs worker", budget, status, () => phase);
+    void close()
+      .catch((error) => {
+        console.error(error);
+        process.exitCode = 1;
+      })
+      .finally(() => {
+        phase = "waiting for process exit";
+        deadline.unref();
+        // A dead consumer must release its supervisor even with other live handles.
+        if (status === 1) process.exit(1);
+      });
   };
   const interrupt = () => stop(130);
   const terminate = () => stop(143);

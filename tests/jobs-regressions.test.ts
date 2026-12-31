@@ -2,6 +2,7 @@ import {
   DelayedError,
   Job,
   RedisConnection,
+  Worker,
   createJobs,
   defineJob,
   defineQueue,
@@ -22,6 +23,36 @@ afterEach(async () => {
   await Promise.all(runtimes.splice(0).map((runtime) => runtime.close()));
 });
 afterAll(() => redis?.close());
+
+test.each(["reject", "return"])(
+  "an independent worker contains async reporter failures on consumer %s",
+  async (outcome) => {
+    const cause = new Error("consumer stopped");
+    vi.spyOn(Worker.prototype, "run").mockImplementationOnce(async () => {
+      if (outcome === "reject") throw cause;
+    });
+    const failure = new Error("reporter failed");
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const onError = vi.fn(async () => {
+      throw failure;
+    });
+    const runtime = createWorkerRuntime({
+      name: crypto.randomUUID(),
+      connection: redis.connection,
+      queues: { work: defineQueue(crypto.randomUUID(), { jobs: {} }) },
+      onError,
+    });
+    runtimes.push(runtime);
+    const status = process.exitCode;
+    await runtime.start();
+    await expect.poll(() => logged.mock.calls).toEqual([[failure]]);
+    expect(onError).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ cause: outcome === "reject" ? cause : undefined }),
+    );
+    expect(process.exitCode).toBe(status);
+    await runtime.close();
+  },
+);
 
 function lateEvents(delay = 150) {
   const factory = RedisConnection.clientFactory!;

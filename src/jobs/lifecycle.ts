@@ -1,5 +1,5 @@
 import { injectedEnvironment } from "../env/environment";
-import { duration } from "./deadline";
+import { duration } from "../timeouts";
 
 export const jobsLifecycle = "__prinpoJobsLifecycle";
 export const jobsCleanupTimeoutMs = 2500;

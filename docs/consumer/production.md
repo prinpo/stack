@@ -85,7 +85,7 @@ Use the same build for both services. Finish migrations, then run `stack worker 
 
 During a rolling deployment, make every consumer understand a new job name or input shape before enabling producers that submit it. Unknown job names and inputs rejected by the worker schema fail permanently. For an incompatible payload, register a distinct job name and keep the old handler until queued, delayed, and retrying work has drained.
 
-Monitor live queue progress alongside process status. Infrastructure errors, including an unexpected consumer-loop rejection, go to the runtime’s `onError` callback (by default, `console.error`). A stopped consumer loop can leave the process alive. A growing waiting queue with no completions warrants checking the worker logs and restarting the affected replica. See [job logging and business results](jobs.md#job-logging-and-database-results).
+Configure your supervisor to restart a worker that exits with status 1. If any queue’s consumer loop stops unexpectedly, Stack logs the runtime and queue to stderr, closes all queues in that process, and exits 1. Ordinary job failures and temporary Redis errors leave the worker running. Monitor queue progress as well as process status to catch a blocked consumer or a prolonged outage. See [worker shutdown](jobs.md#standalone-runtime-and-shutdown).
 
 ## Serving behavior
 
@@ -96,6 +96,8 @@ Use [backend serving helpers](backend.md) for custom assets, API prefixes, or HT
 ## Shutdown and diagnosis
 
 `startServer` handles SIGINT/SIGTERM, reports stopping, and calls `app.stop()` by default. Stack stops HTTP admission, waits for admitted requests, then closes that process’s jobs producer before the application cleanup callback. A worker receiving SIGTERM drains its own active attempts within `JOBS_SHUTDOWN_TIMEOUT_MS`. Attach native application `onStop` hooks to close database clients and other resources. A custom `onStop(status, app)` startup option replaces the default stop action; it must perform the required shutdown. Failures are reported with a failing exit status, and Stack still attempts to stop the listener. See [backend helper options](backend.md).
+
+Without a Jobs producer, `startServer` gives HTTP requests and cleanup 30 seconds in total by default. Set `shutdownTimeoutMs` in the [startup options](backend.md#shutdown-and-resource-ownership) to fit your deployment. With Jobs, allow the configured Jobs grace period plus 2,500 ms before supervisor escalation.
 
 Production logging uses native JSON stdout and disables default development file persistence. Send stdout/stderr to deployment-owned aggregation. `stack logs` reads local event files; it does not fetch remote production logs. Diagnose startup from the failing phase's actual output: manifest/artifact checks, configuration resolution, migration, auth validation, then listen. Read [logging](logger.md) for public error projection and application request context.
 

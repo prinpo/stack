@@ -240,6 +240,10 @@ Stack owns `JOBS_SHUTDOWN_TIMEOUT_MS`, a nonnegative integer defaulting to `3000
 
 Standard signal shutdown, managed development termination, and server-environment restarts allow the configured grace period plus 2,500 milliseconds for connection cleanup before forced process termination. In projects with a worker entry, editing server code or its shared imports drains and restarts HTTP and the worker while Compose stays available. Standalone runtimes do not terminate the caller's process, and already scheduled native retry timers can briefly keep it alive after cleanup.
 
+`startJobsWorker` supervises every consuming queue, including after native pause and resume. If a BullMQ worker’s `run()` rejects or returns unexpectedly, Stack writes the runtime name, queue alias and queue name to stderr and calls the configured `onError` with the failure. The original rejection is available as `error.cause`. This diagnostic remains active with `logging: false`. The first failure starts bounded shutdown of the entire worker host. After cleanup or at the deadline, it exits with status 1 so the supervisor can restart it.
+
+A Redis `error` event alone still goes through `onError` and allows reconnection. Failed job attempts retain their retry policy. Native pause, `runtime.close()`, signal shutdown and `stack worker --check` do not trigger the failure path. Use `runtime.close()` to stop the host cleanly. Closing an individual native consumer can end its loop while the host still expects to process that queue.
+
 ## Local infrastructure and scope
 
 Put Redis in `docker-compose.dev.yml` with a `redis-cli ping` healthcheck. Existing `stack dev` starts Compose and waits before application startup; the jobs runtime then checks its actual configured connection. Production requires a separately provisioned datastore and also gates HTTP on jobs readiness. The full-stack example demonstrates healthchecked Redis, application-owned connection settings, custom phases, `add`, `run`, and checked retrieval.

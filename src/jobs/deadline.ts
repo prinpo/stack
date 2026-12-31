@@ -1,11 +1,3 @@
-export function duration(value: number, name: string, allowZero = false) {
-  if (!Number.isSafeInteger(value) || value < (allowZero ? 0 : 1) || value > 2_147_483_647)
-    throw new TypeError(
-      `${name} must be ${allowZero ? "a nonnegative" : "a positive"} integer no greater than 2147483647`,
-    );
-  return value;
-}
-
 export class JobsTimeoutError extends Error {
   constructor(
     readonly operation: string,
