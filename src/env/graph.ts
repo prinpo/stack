@@ -80,9 +80,14 @@ export async function graphAt(
 }
 
 /** Validate every destination and return only the accessors this command can generate. */
-export async function preflightCodegen(paths: string[], profile?: string, explicitCodegen = false) {
+export async function preflightCodegen(
+  paths: string[],
+  profile?: string,
+  explicitCodegen = false,
+  root = process.cwd(),
+) {
   const graph = await loadGraph(paths, originalEnvironment(), profile);
-  return validateCodegenPaths(graph, process.cwd(), explicitCodegen);
+  return validateCodegenPaths(graph, root, explicitCodegen);
 }
 
 export async function generateEnvFiles(graph: Graph) {

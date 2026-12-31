@@ -14,8 +14,9 @@ import { SQL } from "bun";
 import { drizzle } from "@prinpo/stack/database/bun-sql/sqlite";
 import { betterAuth, createAuthHelpers } from "@prinpo/stack/auth";
 import { drizzleAdapter } from "@prinpo/stack/auth/adapters/drizzle";
-import { emailOTP, magicLink, lastLoginMethod } from "@prinpo/stack/auth/plugins";
-import { organization } from "@prinpo/stack/auth/plugins/organization";
+import { createEmail, mailbox } from "@prinpo/stack/email";
+import { createAuthOptions } from "./examples/fullstack/src/server/auth/config";
+import { notifyExportReady } from "./examples/fullstack/src/server/email";
 import { Elysia, ElysiaCustomStatusResponse } from "elysia";
 import * as schema from "./examples/fullstack/src/server/database/auth.generated";
 const client = new SQL("sqlite://:memory:");
@@ -23,8 +24,10 @@ try {
   const migration = readFileSync("./examples/fullstack/migrations/20261112082425_auth/migration.sql", "utf8");
   for (const statement of migration.split("--> statement-breakpoint")) if (statement.trim()) await client.unsafe(statement);
   const db = drizzle({ client, relations: schema.authRelations });
-  let otp = ""; let link = "";
-  const auth = betterAuth({ baseURL: "http://localhost", secret: "a-test-secret-at-least-thirty-two-characters", database: drizzleAdapter(db, { provider: "sqlite", schema }), emailAndPassword: { enabled: true }, plugins: [emailOTP({ sendVerificationOTP: async data => { otp = data.otp; } }), magicLink({ sendMagicLink: async data => { link = data.url; } }), organization(), lastLoginMethod()] });
+  const inbox = mailbox();
+  const email = createEmail({ adapter: inbox, from: "app@example.test" });
+  const baseURL = "http://localhost";
+  const auth = betterAuth({ ...createAuthOptions({ email, baseURL }), baseURL, secret: "a-test-secret-at-least-thirty-two-characters", database: drizzleAdapter(db, { provider: "sqlite", schema }) });
   const signed = await auth.api.signUpEmail({ body: { name: "Ada", email: "ada@example.com", password: "correct-horse-battery" }, asResponse: true });
   assert.equal(signed.status, 200, await signed.clone().text());
   const headers = new Headers({ cookie: signed.headers.getSetCookie().map(value => value.split(";")[0]).join("; ") });
@@ -41,10 +44,17 @@ try {
   const otherHeaders = new Headers({ cookie: outsider.headers.getSetCookie().map(value => value.split(";")[0]).join("; ") });
   assert.equal((await helpers.requireOrganization(new Request("http://localhost", { headers: otherHeaders }), "research")).code, 404);
   await auth.api.sendVerificationOTP({ body: { email: "otp@example.com", type: "sign-in" } });
+  const otp = inbox.messages.at(-1).text;
+  assert.equal(inbox.messages.at(-1).to[0].email, "otp@example.com");
   assert.equal((await auth.api.signInEmailOTP({ body: { email: "otp@example.com", otp } })).user.email, "otp@example.com");
   await auth.api.signInMagicLink({ headers: new Headers(), body: { email: "magic@example.com" } });
+  const link = inbox.messages.at(-1).text;
+  assert.equal(inbox.messages.at(-1).to[0].email, "magic@example.com");
   assert.ok(link.includes("/magic-link/verify?"));
   const verified = await auth.handler(new Request(link)); assert.ok(verified.headers.get("set-cookie"));
+  await notifyExportReady(email, "ada@example.com", new URL("/exports/1", baseURL));
+  assert.equal(inbox.messages.at(-1).subject, "Your export is ready");
+  assert.ok(inbox.messages.at(-1).text.includes("http://localhost/exports/1"));
   console.log("SQLite auth passed");
 } finally { await client.close(); }
 `,

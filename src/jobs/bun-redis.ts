@@ -1,9 +1,12 @@
 import { type IRedisClient, RedisConnection, createBunRedisClient } from "bullmq";
 import { RedisClient } from "bun";
 
+import { assertStartupAllowed } from "../startup-guard";
+
 // BullMQ owns each factory-created adapter and closes its blocking duplicates.
 // Respect an application-installed factory; installing the default opens no connections.
 RedisConnection.clientFactory ??= (options) => {
+  assertStartupAllowed();
   const host = options.host ?? "127.0.0.1";
   const hostname = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
   const url = new URL(options.url ?? `redis://${hostname}:${options.port ?? 6379}`);

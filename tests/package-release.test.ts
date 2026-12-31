@@ -1,17 +1,20 @@
-import { rm } from "node:fs/promises";
-import { resolve } from "node:path";
+import { existsSync } from "node:fs";
+import { copyFile, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { expect, test } from "vite-plus/test";
 
 import { command, preparePackage, validatePackage } from "../scripts/release/package";
 import { createTestDirectory } from "./test-utils/directory";
+import { inbox } from "./test-utils/smtp";
 
 test("a packed Stack release works outside the workspace, including its CLI and browser build", async () => {
   const output = await createTestDirectory("release-test");
   try {
     const tarball = await preparePackage(resolve("."), output, "0.1.0-nightly.20261101.42");
     const files = command(["tar", "-tzf", tarball], output).split("\n");
-    expect(files).toContain("package/docs/consumer/README.md");
-    expect(files).toContain("package/docs/consumer/capabilities.md");
+    const docs = [...new Bun.Glob("docs/consumer/**/*.md").scanSync(".")];
+    expect(files).toEqual(expect.arrayContaining(docs.map((file) => `package/${file}`)));
     expect(files).not.toContain("package/docs/README.md");
     expect(command(["tar", "-xOf", tarball, "package/README.md"], output)).toMatch(
       /^# @prinpo\/stack\n/,
@@ -21,8 +24,93 @@ test("a packed Stack release works outside the workspace, including its CLI and 
     ).toBe(false);
     expect(files).not.toContain("package/docs/releases.md");
     expect(files).not.toContain("package/docs/self-hosted-runner.md");
+    await checkStandaloneMail(tarball);
     await validatePackage(tarball, "0.1.0-nightly.20261101.42");
   } finally {
     await rm(output, { recursive: true, force: true });
   }
 }, 120_000);
+
+/** The dashboard loads its assets on startup, before a snapshot needs Redis. */
+async function checkDashboard(cwd: string, env: NodeJS.ProcessEnv) {
+  await writeFile(
+    join(cwd, "src/server/jobs.ts"),
+    `
+import {defineQueue} from "@prinpo/stack/jobs";
+export const jobs={queues:{mail:defineQueue("mail",{jobs:{}})},connection:{url:"redis+unix://"+process.cwd()+"/unused.sock"}};
+`,
+  );
+  const dashboard = Bun.spawn(["./node_modules/.bin/stack", "jobs", "dashboard"], {
+    cwd,
+    env,
+    stdout: "pipe",
+    stderr: "inherit",
+    timeout: 10_000,
+  });
+  try {
+    let output = "";
+    const decoder = new TextDecoder();
+    for await (const chunk of dashboard.stdout) {
+      output += decoder.decode(chunk);
+      const origin = output.match(/http:\/\/127\.0\.0\.1:\d+(?=\/#)/)?.[0];
+      if (!origin) continue;
+      for (const asset of ["/", "/dashboard.js", "/dashboard.css"]) {
+        const response = await fetch(origin + asset);
+        expect(response.status).toBe(200);
+        expect(await response.text()).not.toBe("");
+      }
+      expect((await fetch(origin + "/snapshot")).status).toBe(401);
+      return;
+    }
+    throw new Error("Installed dashboard exited before readiness");
+  } finally {
+    dashboard.kill();
+    await dashboard.exited;
+  }
+}
+
+async function checkStandaloneMail(tarball: string) {
+  const root = await mkdtemp(join(tmpdir(), "stack-packed-mail-"));
+  const app = join(root, "app");
+  const deployed = join(root, "deployed");
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    VARLOCK_TELEMETRY_DISABLED: "1",
+    APP_ENV: "production",
+  };
+  delete env.NODE_PATH;
+  delete env.STACK_JOBS_DASHBOARD_REDIS_URL;
+  try {
+    await mkdir(join(app, "src/server"), { recursive: true });
+    await writeFile(
+      join(app, "package.json"),
+      JSON.stringify({ private: true, type: "module", dependencies: { "@prinpo/stack": tarball } }),
+    );
+    command(["bun", "install", "--ignore-scripts", "--omit", "peer"], app, env);
+    await checkDashboard(app, { ...env, APP_ENV: "development" });
+    await copyFile(resolve("tests/fixtures/packed-mail.ts"), join(app, "src/server/index.ts"));
+    command(["./node_modules/.bin/stack", "build", "--standalone"], app, env);
+    await rename(join(app, "dist/standalone"), deployed);
+    await rm(app, { recursive: true });
+    expect(existsSync(join(deployed, "node_modules/@prinpo/stack/src/cli/jobs-dashboard"))).toBe(
+      false,
+    );
+    const server = await inbox();
+    try {
+      const child = Bun.spawn(["./node_modules/.bin/stack", "start"], {
+        cwd: deployed,
+        env: { ...env, SMTP_PORT: String(server.options.port) },
+        timeout: 15_000,
+        stderr: "inherit",
+      });
+      expect(await child.exited).toBe(0);
+      expect(server.commands.filter((line) => line === "DATA")).toHaveLength(1);
+      expect(server.data).toContain("Subject: Packed form");
+      expect(server.data).toContain("Delivered");
+    } finally {
+      await server.close();
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}

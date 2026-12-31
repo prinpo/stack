@@ -18,7 +18,7 @@ For protected views, [declare development identities](auth.md#development-login-
 
 On the `development` profile, `stack dev` waits for Compose readiness, applies pending [managed database migrations](database.md#migration-ownership-and-diagnostic-boundaries), then runs the `dev.pre` script and launches the frontend, backend and worker. If migration fails or is interrupted, Stack skips both dev scripts and the app, then follows the configured Compose cleanup policy.
 
-This happens once per session. After adding a migration or changing the database target, restart `stack dev` or run `stack db migrate` against the intended database. See the [0.1.5 upgrade guide](migration-0.1.4.md) if a script already handles migrations.
+This happens once per session. After adding a migration or changing the database target, restart `stack dev` or run `stack db migrate` against the intended database. See the [upgrade checklist](upgrades/README.md) if a script already handles migrations.
 
 ## Toolchain and public origin
 

@@ -9,15 +9,23 @@ const cliTests = [
   "cli-compose",
   "cli-init",
   "database",
+  "jobs-dashboard",
+  "jobs-dashboard-ui",
   "jobs-lifecycle",
   "jobs-workers",
 ];
 const envTests = ["env-build", "env-files", "env-runtime", "env-server", "env-vite"];
-const viteTests = ["browser-log-dev", "env-vite", "vite", "vite-cleanup"];
-const jobsTests = ["jobs", "jobs-lifecycle", "jobs-regressions", "jobs-workers"];
+const viteTests = ["browser-log-dev", "env-vite", "import-protection", "vite", "vite-cleanup"];
+const jobsTests = ["jobs", "jobs-dashboard", "jobs-lifecycle", "jobs-regressions", "jobs-workers"];
 
 // These tests read inputs at runtime or start another process. Match specific inputs first.
 const runtimeInputs: [RegExp, string[]][] = [
+  [/^tests\/fixtures\/packed-mail\.ts$/, ["package-release"]],
+  [/^tests\/test-utils\/smtp\.ts$/, ["email-smtp", "package-release"]],
+  [
+    /^src\/cli\/(?:jobs-dashboard\/|jobs\.ts$|standalone(?:-imports)?\.ts$)/,
+    [...cliTests, "package-release"],
+  ],
   [/^src\/cli\/compose\.ts$/, ["cli-compose"]],
   [/^src\/cli\/docker\.ts$/, ["cli-compose"]],
   [/^src\/cli\/init(?:\.ts$|\/)/, ["cli-init", "package-release"]],
@@ -32,7 +40,7 @@ const runtimeInputs: [RegExp, string[]][] = [
     ["auth-startup", ...envTests, ...cliTests],
   ],
   [
-    /^src\/(?:vite(?:-tooling)?|router-generator|react)\.tsx?$|^scripts\/generate-vite\.ts$|^tests\/test-utils\/vite-server\.ts$/,
+    /^src\/(?:vite(?:-tooling)?|import-protection|router-generator|react)\.tsx?$|^scripts\/generate-vite\.ts$|^tests\/test-utils\/vite-server\.ts$/,
     [...viteTests, "cli", "cli-compose", "package-release"],
   ],
   [/^src\/browser-log\/preload\.ts$/, ["browser-log", "browser-log-dev"]],
@@ -53,6 +61,7 @@ const runtimeInputs: [RegExp, string[]][] = [
     /^scripts\/release\//,
     [
       "package-release",
+      "release-documentation",
       "release-finalization",
       "release-policy",
       "release-publication",

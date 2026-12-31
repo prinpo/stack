@@ -14,6 +14,8 @@ related:
     - capabilities.md
     - frontend.md
     - backend.md
+    - forms.md
+    - email.md
     - eden-query.md
     - env.md
     - database.md
@@ -80,6 +82,7 @@ app/
     │   └── notes.tsx
     ├── features/              # views and application feature logic
     │   └── notes/view.tsx
+    ├── validation/messages.ts # shared by the browser, API and worker
     └── server/
         ├── index.ts           # deferred, validated startup
         ├── worker.ts          # Optional deferred startJobsWorker entry
@@ -88,7 +91,8 @@ app/
         ├── plugins/
         │   ├── setup.ts       # Shared setupPlugin for app and route modules
         │   └── logging.ts
-        ├── validation/notes.ts
+        ├── validation/notes.ts # server-only validation
+        ├── email.ts           # delivery adapters and notifications
         ├── jobs/
         │   ├── index.ts       # queues and connection shared by HTTP and worker
         │   ├── context.ts     # optional worker resources
@@ -195,17 +199,18 @@ Preserve `import type` boundaries so importing a server contract into browser co
 
 ## Compose by responsibility
 
-| Concern          | Application pattern                                                                                                                             | Stack integration                                          |
-| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| Server startup   | `server/index.ts` dynamically imports `./app`; resource cleanup lives with resource ownership.                                                  | [Backend lifecycle](backend.md).                           |
-| Server features  | Small native Elysia apps in `server/routes/`, each using the shared `setupPlugin`, assembled in `app.ts`. Export `App = typeof app`.            | [Backend route contracts](backend.md).                     |
-| Input validation | Reusable schemas in `server/validation/`; derive persisted-model inputs where appropriate.                                                      | [Database validation](database.md), native Elysia schemas. |
-| Browser features | Route files declare loaders/navigation/layout; feature modules implement views and domain interactions.                                         | [Frontend](frontend.md).                                   |
-| API data         | One exported `createApiClient` result per browser app; components and route loaders reuse its options and cache.                                | [Eden Query](eden-query.md).                               |
-| Authentication   | Separate generation-safe config from runtime instance/helpers; mount server helpers and choose browser plugins explicitly.                      | [Auth](auth.md).                                           |
-| Configuration    | Independent public client and secret server schemas; deferred startup precedes runtime module imports.                                          | [Environment](env.md).                                     |
-| Observability    | Configure logging once and compose it through `setupPlugin`; typed expected failures and a client guard; explicit browser development messages. | [Logging](logger.md).                                      |
-| Background jobs  | Share one queue registry. Register the producer through HTTP setup and start consumers in `server/worker.ts`.                                   | [Background jobs](jobs.md)                                 |
+| Concern          | Application pattern                                                                                                                             | Stack integration                                      |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| Server startup   | `server/index.ts` dynamically imports `./app`; resource cleanup lives with resource ownership.                                                  | [Backend lifecycle](backend.md).                       |
+| Server features  | Small native Elysia apps in `server/routes/`, each using the shared `setupPlugin`, assembled in `app.ts`. Export `App = typeof app`.            | [Backend route contracts](backend.md).                 |
+| Input validation | Share browser-safe schemas in `src/validation/`. Keep database imports and private checks in `src/server/validation/`.                          | [Forms](forms.md), [Database validation](database.md). |
+| Browser features | Route files declare loaders/navigation/layout; feature modules implement views and domain interactions.                                         | [Frontend](frontend.md).                               |
+| API data         | One exported `createApiClient` result per browser app; components and route loaders reuse its options and cache.                                | [Eden Query](eden-query.md).                           |
+| Authentication   | Separate generation-safe config from runtime instance/helpers; mount server helpers and choose browser plugins explicitly.                      | [Auth](auth.md).                                       |
+| Email delivery   | Configure the adapter on the server and pass the client to Auth callbacks or job handlers.                                                      | [Email](email.md).                                     |
+| Configuration    | Independent public client and secret server schemas; deferred startup precedes runtime module imports.                                          | [Environment](env.md).                                 |
+| Observability    | Configure logging once and compose it through `setupPlugin`; typed expected failures and a client guard; explicit browser development messages. | [Logging](logger.md).                                  |
+| Background jobs  | Share one queue registry. Register the producer through HTTP setup and start consumers in `server/worker.ts`.                                   | [Background jobs](jobs.md)                             |
 
 ## Shared backend setup
 

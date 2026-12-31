@@ -3,6 +3,7 @@ import { once } from "node:events";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { join, resolve } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 
 import { createTestDirectory } from "./test-utils/directory";
@@ -240,4 +241,246 @@ test("a termination signal during worker startup closes acquired resources once"
   } finally {
     await rm(cwd, { recursive: true, force: true });
   }
+});
+
+function runHost(source: string) {
+  return spawnSync(
+    "bun",
+    [
+      "--no-env-file",
+      "--eval",
+      `const connection = ${JSON.stringify(redis.connection)};\n${source}`,
+    ],
+    {
+      encoding: "utf8",
+      timeout: 4200,
+      killSignal: "SIGKILL",
+      env: { ...process.env, NODE_ENV: "development", VARLOCK_TELEMETRY_DISABLED: "1" },
+    },
+  );
+}
+
+test.each(["stalled", "delayed"])("worker cleanup owns resources during %s startup", (setup) => {
+  const result = runHost(`
+    import { startJobsWorker, defineJobContext, defineQueue, z } from "@prinpo/stack/jobs";
+    const job = { input: z.string(), handler: job => job.data };
+    const first = defineJobContext(resources => {
+      resources.defer(() => console.log("first closed"));
+      return {};
+    })(job);
+    const second = defineJobContext(async resources => {
+      resources.defer(async () => {
+        await Bun.sleep(20);
+        console.log("second closed");
+        if (${JSON.stringify(setup)} === "delayed") throw new Error("context cleanup failed");
+      });
+      process.kill(process.pid, "SIGTERM");
+      await Bun.sleep(${setup === "stalled" ? 10000 : 100});
+      return {};
+    })(job);
+    const third = defineJobContext(() => { console.log("late setup"); return {}; })(job);
+    const queues = { work: defineQueue(crypto.randomUUID(), { jobs: {first, second, third} }) };
+    await startJobsWorker(async () => ({ jobs: { queues, connection, shutdownTimeoutMs: 0 } }));
+  `);
+  expect(result.stdout.trim().split("\n"), result.stderr).toEqual([
+    "second closed",
+    "first closed",
+  ]);
+  expect(result.status, result.stderr).toBe(setup === "stalled" ? 143 : 1);
+  if (setup === "delayed")
+    expect(
+      stripVTControlCharacters(result.stderr).match(/error: context cleanup failed/g),
+    ).toHaveLength(1);
+});
+
+test("a rejecting infrastructure reporter cannot stop consumption", () => {
+  const result = runHost(`
+    import { startJobsWorker, defineJob, defineQueue, z } from "@prinpo/stack/jobs";
+    const echo = defineJob({ input:z.string(), handler:job=>job.data });
+    const queues = { work:defineQueue(crypto.randomUUID(), { jobs:{echo} }) };
+    const runtime = await startJobsWorker(async () => ({jobs:{
+      queues, connection, logging:false,
+      onError: async error => { throw new Error("reporter failed for " + error.message); }
+    }}));
+    const {queue, worker} = runtime.native("work");
+    queue.emit("error", new Error("queue"));
+    worker.emit("error", new Error("worker"));
+    console.log(await runtime.client.work.run.echo("processed", {timeoutMs:1000}));
+    runtime.native("work").events.emit("error", new Error("events"));
+    await runtime.close();
+  `);
+  expect(result.status, result.stderr).toBe(0);
+  expect(result.stdout.trim()).toBe("processed");
+  for (const resource of ["queue", "worker", "events"])
+    expect(result.stderr).toContain("reporter failed for " + resource);
+});
+
+test.each(["success", "failure"])(
+  "HTTP shutdown retains the Jobs budget and producer close %s",
+  (outcome) => {
+    const result = runHost(`
+    import {Elysia, startServer} from "@prinpo/stack/server";
+    import {jobsPlugin} from "@prinpo/stack/jobs/elysia";
+    import {createJobs, defineQueue} from "@prinpo/stack/jobs";
+    const probe = Bun.serve({hostname:"127.0.0.1",port:0,fetch:()=>new Response()});
+    process.env.PORT = String(probe.port);
+    await probe.stop();
+    const jobs = createJobs({connection, queues:{work:defineQueue(crypto.randomUUID(),{jobs:{}})}, shutdownTimeoutMs:50});
+    const close = jobs.close;
+    let closing;
+    jobs.close = () => closing ??= close().then(() => {
+      if (${JSON.stringify(outcome)} === "failure") throw new Error("producer cleanup failed");
+    });
+    const app = new Elysia().use(jobsPlugin(jobs));
+    await startServer(async()=>({app}), {
+      env:{client:false}, shutdownTimeoutMs:0,
+      onStop:async(status,app)=>{
+        await app.stop();
+        process.exitCode = 0;
+        await Bun.sleep(100);
+        console.log("cleanup",status);
+        await new Promise(()=>{});
+      }
+    });
+    process.kill(process.pid,"SIGTERM");
+  `);
+    expect(result.status, result.stderr).toBe(outcome === "success" ? 143 : 1);
+    if (outcome === "failure") expect(result.stderr).toContain("producer cleanup failed");
+    expect(result.stdout).toContain("cleanup 143");
+    expect(result.stderr).toContain("HTTP shutdown timed out after 2550 ms");
+  },
+);
+
+test("a signal during application loading waits for the acquired Jobs cleanup budget", () => {
+  const result = runHost(`
+    import {Elysia, startServer} from "@prinpo/stack/server";
+    import {jobsPlugin} from "@prinpo/stack/jobs/elysia";
+    import {defineQueue} from "@prinpo/stack/jobs";
+    await startServer(async () => {
+      process.kill(process.pid, "SIGTERM");
+      await Bun.sleep(100);
+      const queues = { work:defineQueue(crypto.randomUUID(),{jobs:{}}) };
+      return {app:new Elysia().use(jobsPlugin({connection,queues,shutdownTimeoutMs:50}))};
+    }, {
+      env:{client:false}, shutdownTimeoutMs:20,
+      onStop:async(status)=>{
+        await Bun.sleep(150);
+        console.log("cleaned",status);
+      }
+    });
+  `);
+  expect(result.status, result.stderr).toBe(143);
+  expect(result.stdout.trim()).toBe("cleaned 143");
+  expect(result.stderr).not.toContain("timed out");
+});
+
+test("a worker deadline preserves fatal status even if onError changes the exit code", () => {
+  const result = runHost(`
+    import {Worker, startJobsWorker, defineQueue} from "@prinpo/stack/jobs";
+    Worker.prototype.run = async () => { throw new Error("consumer failed"); };
+    Worker.prototype.close = () => new Promise(()=>{});
+    const queues = { work:defineQueue(crypto.randomUUID(), {jobs:{}}) };
+    await startJobsWorker(async()=>({jobs:{
+      queues, connection, shutdownTimeoutMs:0, onError:()=>{process.exitCode=0;}
+    }}));
+  `);
+  expect(result.status, result.stderr).toBe(1);
+  expect(result.stderr).toContain("consumer failed");
+  expect(result.stderr).toContain("Jobs worker shutdown timed out");
+  expect(result.stderr).toContain("worker drain and cleanup");
+});
+
+test.each(["reject", "return"])(
+  "a managed worker exits when consumer loops unexpectedly %s",
+  (outcome) => {
+    const result = runHost(`
+    import {Worker, startJobsWorker, defineJobContext, defineQueue, z} from "@prinpo/stack/jobs";
+    const failure = Promise.withResolvers();
+    Worker.prototype.run = async function () {
+      await failure.promise;
+      if (${JSON.stringify(outcome)} === "reject") throw new Error("consumer crashed");
+    };
+    const job = defineJobContext(resources => {
+      resources.defer(async () => {
+        process.kill(process.pid, "SIGTERM");
+        await Bun.sleep(40);
+        console.log("disposed");
+      });
+      return {};
+    })({input:z.string(),handler:job=>job.data});
+    const queues = {
+      first: defineQueue("primary",{jobs:{job}}),
+      second: defineQueue("secondary",{jobs:{job}}),
+    };
+    const runtime = await startJobsWorker(async()=>({jobs:{
+      queues, connection, logging:false, shutdownTimeoutMs:50,
+      onError: error => console.log("reported",error.message)
+    }}));
+    for (const alias of Object.keys(queues)) runtime.native(alias).worker.on("closed",()=>console.log("closed",alias));
+    setInterval(()=>{},1000);
+    failure.resolve();
+  `);
+    expect(result.status, result.stdout + result.stderr + result.error?.message).toBe(1);
+    expect(result.stdout.match(/disposed/g)).toHaveLength(1);
+    expect(result.stdout).toContain("closed first");
+    expect(result.stdout).toContain("closed second");
+    expect(result.stdout.match(/reported/g)).toHaveLength(1);
+    expect(result.stderr).toContain("primary");
+    if (outcome === "reject") expect(result.stderr).toContain("consumer crashed");
+  },
+);
+
+test("managed workers survive error events and job failures, then supervise a resumed loop", () => {
+  const result = runHost(`
+    import {startJobsWorker, defineJob, defineQueue, z, JobFailedError, Worker} from "@prinpo/stack/jobs";
+    const queues = { work: defineQueue(crypto.randomUUID(), {jobs: {
+      echo: defineJob({input:z.string(),handler:job=>{
+        if (!job.data) throw new Error("empty input");
+        return job.data;
+      }}),
+    }}) };
+    const runtime = await startJobsWorker(async()=>({jobs:{
+      queues, connection, logging:false,
+      onError: error => console.log("reported",error.message)
+    }}));
+    const worker = runtime.native("work").worker;
+    worker.emit("error", new Error("temporary Redis connection error"));
+    const {echo} = runtime.client.work.run;
+    try {
+      await echo("", {timeoutMs:1000});
+    } catch (error) {
+      if (!(error instanceof JobFailedError)) throw error;
+      console.log("job failed");
+    }
+    console.log(await echo("still processing", {timeoutMs:1000}));
+    await worker.pause();
+    console.log("paused");
+    Worker.prototype.run = async () => { throw new Error("resumed loop failed"); };
+    await worker.resume();
+  `);
+  expect(result.stdout, result.stderr).toContain("reported temporary Redis connection error");
+  expect(result.stdout).toContain("job failed");
+  expect(result.stdout).toContain("still processing");
+  expect(result.stdout).toContain("paused");
+  expect(result.stderr).toContain("resumed loop failed");
+  expect(result.status).toBe(1);
+});
+
+test("signal shutdown ignores late consumer rejection and drains only once", () => {
+  const result = runHost(`
+    import {Worker, startJobsWorker, defineJob, defineQueue, z} from "@prinpo/stack/jobs";
+    Worker.prototype.run = function () {
+      return new Promise((_,reject) => this.once("paused",()=>reject(new Error("late rejection"))));
+    };
+    const queues = {work:defineQueue(crypto.randomUUID(),{jobs:{
+      echo:defineJob({input:z.string(),handler:job=>job.data})
+    }})};
+    const runtime = await startJobsWorker(async()=>({jobs:{queues,connection}}));
+    runtime.native("work").worker.on("closed",()=>console.log("closed"));
+    process.kill(process.pid,"SIGINT");
+  `);
+  expect(result.status, result.stderr).toBe(130);
+  expect(result.stdout.trim()).toBe("closed");
+  expect(result.stderr).not.toContain("late rejection");
+  expect(result.stderr).not.toContain("unexpectedly");
 });

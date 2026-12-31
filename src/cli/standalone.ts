@@ -10,12 +10,14 @@ import {
 } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 
+import { stackDependencies } from "./standalone-imports";
 import { manifestAt } from "./workspace";
 
-// Only skip Stack's own development and build tools. An app or another
-// package can still require any of these independently at runtime.
+// These tools stay out of even the full Stack runtime. Applications and
+// their other dependencies can still require them independently.
 const stackTools = new Set([
   "@babel/parser",
+  "@babel/types",
   "@clack/prompts",
   "@evlog/cli",
   "@rollup/plugin-replace",
@@ -50,10 +52,11 @@ function localFiles(source: string) {
   return roots;
 }
 
-function copy(source: string, target: string, local = false) {
+function copy(source: string, target: string, local = false, runtimePackage?: string) {
   const roots = local ? localFiles(source) : undefined;
   const filter = (file: string) => {
     const name = basename(file);
+    if (file === join(import.meta.dir, "jobs-dashboard")) return false;
     if (lstatSync(file).isSymbolicLink()) return false;
     if (
       name === "node_modules" ||
@@ -63,6 +66,17 @@ function copy(source: string, target: string, local = false) {
       (name.startsWith(".env.") && name !== ".env.schema")
     )
       return false;
+    if (runtimePackage && file !== source) {
+      // runKit resolves the root export and executes the pinned self-contained
+      // bin.cjs. The separate API, payload and library CLI bundles are unused.
+      if (runtimePackage === "drizzle-kit")
+        return (
+          ["package.json", "bin.cjs", "index.js", "index.mjs"].includes(name) ||
+          name.startsWith("LICENSE")
+        );
+      if (/\.(?:[cm]?js\.map|d\.[cm]?ts(?:\.map)?)$/.test(name)) return false;
+      if (runtimePackage === "zod" && file === join(source, "src")) return false;
+    }
     if (!roots || file === source) return true;
     const [first] = relative(source, file).split(sep);
     return (
@@ -86,26 +100,66 @@ function link(target: string, at: string) {
 }
 
 /** Recreate installed package identities and cycles with relative links, independent of Bun's linker. */
-export function packageStandalone(manifest: string, migrations: boolean) {
+export async function packageStandalone(
+  manifest: string,
+  {
+    migrations,
+    full,
+    startupScripts,
+  }: { migrations: boolean; full: boolean; startupScripts: boolean },
+) {
   const root = resolve("dist/standalone");
   const app = manifestAt(process.cwd());
   const stack = installedPackage(process.cwd(), "@prinpo/stack");
+  if (!app.dependencies?.["@prinpo/stack"] || !stack)
+    throw new Error("Standalone builds require @prinpo/stack in dependencies. Run bun install.");
+  // Bun wraps "run start" and "run worker" with these shell commands.
+  const hooks = ["prestart", "poststart", "preworker", "postworker"];
+  let fallback =
+    startupScripts || hooks.some((name) => app.scripts?.[name]) ? "startup scripts" : undefined;
+  const stackManifest = manifestAt(stack);
+  const programs: string[] = [];
+  let selected: Set<string> | undefined;
   const copies = new Map<string, string>();
   const peers: Array<{ source: string; at: string }> = [];
-  function install(from: string, destination: string) {
+  function install(from: string, destination: string, runtime = false) {
     const pkg = manifestAt(from);
     const required = { ...pkg.dependencies, ...pkg.optionalDependencies };
-    for (const name of Object.keys({ ...pkg.peerDependencies, ...required })) {
+    const names = Object.keys({ ...pkg.peerDependencies, ...required });
+    if (
+      !runtime &&
+      (from === process.cwd() ||
+        !from.includes(sep + "node_modules" + sep) ||
+        names.includes("@prinpo/stack"))
+    ) {
+      if (pkg.imports) fallback = "package import maps";
+      if (from !== process.cwd()) programs.push(destination);
+    }
+    for (const name of names) {
       if (from === stack && (stackTools.has(name) || (name === "drizzle-kit" && !migrations)))
         continue;
+      if (from === stack && selected && !selected.has(name) && Object.hasOwn(required, name))
+        continue;
+      // OpenAPI uses the compiler only for opt-in source declaration generation.
+      const optionalCompiler =
+        runtime &&
+        selected &&
+        !selected.has("typescript") &&
+        pkg.name === "@elysia/openapi" &&
+        pkg.version === stackManifest.dependencies?.["@elysia/openapi"] &&
+        name === "typescript";
       const source = installedPackage(from, name);
       if (!source) {
         if (pkg.dependencies?.[name] && !pkg.optionalDependencies?.[name])
           throw new Error(`Missing production dependency ${name} of ${pkg.name}. Run bun install.`);
         continue;
       }
+      if (source === stack && name !== "@prinpo/stack") fallback = "a Stack package alias";
       const at = join(destination, "node_modules", name);
-      if (!Object.hasOwn(required, name) && pkg.peerDependenciesMeta?.[name]?.optional) {
+      if (
+        !Object.hasOwn(required, name) &&
+        (optionalCompiler || pkg.peerDependenciesMeta?.[name]?.optional)
+      ) {
         peers.push({ source, at });
         continue;
       }
@@ -114,8 +168,15 @@ export function packageStandalone(manifest: string, migrations: boolean) {
         target = join(root, "node_modules/.stack", String(copies.size), "node_modules", name);
         copies.set(source, target);
         const local = !source.includes(sep + "node_modules" + sep);
-        copy(source, target, local);
-        install(source, target);
+        const pinned =
+          runtime &&
+          selected &&
+          !local &&
+          stackManifest.dependencies?.[name] &&
+          installedPackage(stack!, name) === source &&
+          manifestAt(source).version === stackManifest.dependencies[name];
+        copy(source, target, local, pinned ? name : undefined);
+        if (source !== stack) install(source, target, runtime);
       }
       link(target, at);
     }
@@ -123,15 +184,24 @@ export function packageStandalone(manifest: string, migrations: boolean) {
   mkdirSync(join(root, "dist"), { recursive: true });
   for (const name of ["client", "server", "database"]) {
     const dir = join("dist", name);
-    if (existsSync(dir)) copy(dir, join(root, dir));
+    if (existsSync(dir)) {
+      copy(dir, join(root, dir));
+      if (name !== "client") programs.push(join(root, dir));
+    }
   }
   for (const side of ["client", "server"]) {
     const path = join("env", side, ".env.schema");
     if (existsSync(path)) copy(path, join(root, path));
   }
-  if (!app.dependencies?.["@prinpo/stack"])
-    throw new Error("Standalone builds require @prinpo/stack in dependencies.");
+  // Finish the application's entire production graph first. Shared packages
+  // keep their original contents even if Stack could use a smaller subset.
   install(process.cwd(), root);
+  if (!full) {
+    if (fallback)
+      console.warn(`Standalone: keeping all Stack runtime dependencies for ${fallback}.`);
+    else selected = await stackDependencies(stack, programs, migrations);
+  }
+  install(stack, copies.get(stack)!, true);
   // Mirror the production subset of Bun's hoisted fallback. Some packages
   // (notably @elysiajs/static) rely on a dependency supplied by a peer.
   for (const [source, target] of copies) {

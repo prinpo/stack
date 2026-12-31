@@ -2,6 +2,8 @@ import type { ServerEnvOptions } from "../env/server";
 import type { CreateJobsOptions, QueueDefinitions } from "./types";
 
 import { loadServerEnv } from "../env/server";
+import { assertStartupAllowed } from "../startup-guard";
+import { shutdownDeadline } from "../timeouts";
 import { jobsCleanupTimeoutMs } from "./lifecycle";
 import { createWorkerRuntime } from "./runtime";
 
@@ -10,12 +12,21 @@ export async function startJobsWorker<const Q extends QueueDefinitions>(
   load: () => Promise<{ jobs: CreateJobsOptions<Q> }>,
   { env }: { env?: Omit<ServerEnvOptions, "client"> } = {},
 ) {
+  assertStartupAllowed();
   const check = process.env._STACK_JOBS_CHECK === "1";
   const loading = loadServerEnv({ ...env, client: false })
     .then(load)
-    .then(({ jobs }) => createWorkerRuntime(jobs, check ? "check" : "worker"));
+    .then(({ jobs }) =>
+      createWorkerRuntime(jobs, check ? "check" : "worker", (error) => {
+        if (closing) return;
+        console.error(error);
+        stop(1);
+        return jobs.onError?.(error);
+      }),
+    );
   let host: Awaited<typeof loading> | undefined;
   let closing: Promise<void> | undefined;
+  let stopping: Promise<void> | undefined;
   const close = () =>
     (closing ??= (async () => {
       try {
@@ -27,15 +38,21 @@ export async function startJobsWorker<const Q extends QueueDefinitions>(
     })());
   const stop = (status: number) => {
     if (closing) return;
-    process.exitCode = status;
-    setTimeout(
-      () => process.exit(process.exitCode ?? status),
-      Math.min(2147483647, (host?.shutdownTimeoutMs ?? 30000) + jobsCleanupTimeoutMs),
-    ).unref();
-    void close().catch((error) => {
-      console.error(error);
-      process.exitCode = 1;
-    });
+    const budget = (host?.shutdownTimeoutMs ?? 30_000) + jobsCleanupTimeoutMs;
+    const progress = { status, phase: "worker drain and cleanup" };
+    const deadline = shutdownDeadline("Jobs worker", budget, progress);
+    stopping = close()
+      .catch((error) => {
+        progress.status = 1;
+        process.exitCode = 1;
+        console.error(error);
+      })
+      .finally(() => {
+        progress.phase = "waiting for process exit";
+        deadline.unref();
+        // A dead consumer must release its supervisor even with other live handles.
+        if (status === 1) process.exit(1);
+      });
   };
   const interrupt = () => stop(130);
   const terminate = () => stop(143);
@@ -47,9 +64,12 @@ export async function startJobsWorker<const Q extends QueueDefinitions>(
     if (closing || check) await close();
     return Object.assign({}, host, { close });
   } catch (error) {
-    const interrupted = !!closing;
+    if (stopping && host) {
+      // The signal handler owns cleanup errors during interrupted setup.
+      await stopping;
+      return Object.assign({}, host, { close });
+    }
     await close();
-    if (interrupted && host) return Object.assign({}, host, { close });
     throw error;
   }
 }

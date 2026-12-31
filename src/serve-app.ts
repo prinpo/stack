@@ -5,6 +5,7 @@ import { join, resolve, sep } from "node:path";
 
 import { escapeRegExp, apiPrefix as normalizeApiPrefix } from "./api-prefix";
 import { createSpaHandler } from "./spa";
+import { assertStartupAllowed } from "./startup-guard";
 
 export interface ServeAppPluginsOptions {
   /** Browser build directory, relative to the server's working directory. */
@@ -66,6 +67,7 @@ export function serveApp(
   app: AnyElysia,
   { port = 3000, isProduction, ...serveAppPluginOptions }: ServeAppOptions,
 ) {
+  assertStartupAllowed();
   if (isProduction) {
     app.use(serveAppPlugin(serveAppPluginOptions));
   }

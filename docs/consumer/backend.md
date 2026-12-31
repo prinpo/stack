@@ -48,7 +48,7 @@ export const app = new Elysia().use(greetingRoutes);
 export type App = typeof app;
 ```
 
-Keep the fluent Elysia chain inferred, including route return types. A broad annotation such as `const app: Elysia = ...` loses the route contract Eden needs. Put reusable plugins and schemas in their own modules; application rules and authorization remain application-owned. For shared logging, auth, and other integrations, use one named `setupPlugin` on the root app and each route module that needs those dependencies; see [shared backend setup](application-patterns.md#shared-backend-setup). Use native Elysia `t` schemas for HTTP contracts or schema-derived validation from the [Database Block](database.md) when the input comes from a persisted model.
+Keep the fluent Elysia chain inferred, including route return types. A broad annotation such as `const app: Elysia = ...` loses the route contract Eden needs. Put reusable plugins and schemas in their own modules; application rules and authorization remain application-owned. For shared logging, auth, and other integrations, use one named `setupPlugin` on the root app and each route module that needs those dependencies; see [shared backend setup](application-patterns.md#shared-backend-setup). Use native Elysia `t` schemas for HTTP contracts or schema-derived validation from the [Database Block](database.md) when the input comes from a persisted model. For public forms, opt into [typed 422 responses](forms.md#declare-safe-http-failures) to keep submitted values out of validation responses.
 
 For expected structured failures, use the logging integration's `apiError` in the route return expression so Eden sees the error branch; see [logging and typed failures](logger.md). Mount the [auth helpers](auth.md) for auth endpoints and protected routes rather than rebuilding session/cookie handling.
 
@@ -94,6 +94,7 @@ This order lets database/auth modules use validated environment accessors at mod
 | `assets`              | `dist/client`; built browser directory for production serving.                                                                                           |
 | `apiPrefix`           | `/api`; reserved API namespace whose misses stay 404s.                                                                                                   |
 | `transformIndexHtml`  | Optional async/sync HTML transformation before Stack injects public runtime configuration. Applied once at startup.                                      |
+| `shutdownTimeoutMs`   | Total signal shutdown budget without a registered Jobs runtime. Defaults to `30000` milliseconds.                                                        |
 | `onStop(status, app)` | Receives the acquired Elysia app on signal shutdown or on a subsequent startup failure. Stop the app if listening and close application-owned resources. |
 
 For direct backend-only use:
@@ -112,6 +113,7 @@ On signal shutdown Stack stops accepting HTTP requests, waits for admitted reque
 import { startServer } from "@prinpo/stack/server";
 
 await startServer(() => import("./app"), {
+  shutdownTimeoutMs: 15_000,
   onStop: async (_status, app) => {
     try {
       if (app.server) await app.stop();
@@ -124,6 +126,10 @@ await startServer(() => import("./app"), {
 ```
 
 Here `./database` is the application's module exporting its client. Stack guards against repeated signal cleanup, sets exit status 130 for SIGINT and 143 for SIGTERM, and removes its handlers after stopping. A failed cleanup reports the error, sets status 1, and attempts to stop the app. If startup fails after the loader returns the app, Stack closes registered jobs and invokes `onStop(1, app)`, even if HTTP never opened. Calling Elysia’s `app.stop()` directly runs the native stop hooks.
+
+When a signal arrives during startup, Stack allows up to 32,500 ms for application acquisition or interrupted migration cleanup. Once the app is available, one deadline covers request draining and cleanup together. Without Jobs, set `shutdownTimeoutMs` to an integer from `0` to `2147483647`. Zero schedules immediate termination. With a registered Jobs producer, Stack uses the [Jobs grace period](jobs.md#standalone-runtime-and-shutdown) plus 2,500 ms for the whole shutdown, even if you pass a shorter HTTP timeout.
+
+When the budget expires, Stack reports the timeout and stalled phase on stderr and forces exit with the signal status or status 1 if cleanup has already failed. A stuck request can exhaust the budget before `onStop` runs. Keep cleanup bounded and give your supervisor enough time to let Stack finish. A supervisor must also handle code that blocks the event loop and prevents timers from firing.
 
 ## Raw typed Eden client
 

@@ -95,6 +95,24 @@ export class JobsWorker extends Worker<unknown, unknown> {
 
   declare private processorFile: string;
 
+  onRunExit?: (cause?: unknown) => void;
+
+  override run() {
+    // BullMQ can start another loop internally on resume. Observe each real
+    // run, leaving a duplicate run() call's rejection to its caller.
+    if (this.isRunning() || this.isPaused()) return super.run();
+    const running = super.run();
+    void running
+      .then(
+        () => {
+          if (!this.isPaused() && !this.isRunning()) return this.onRunExit?.();
+        },
+        (cause) => this.onRunExit?.(cause),
+      )
+      .catch(console.error);
+    return running;
+  }
+
   async preflight() {
     const pool = this.sandboxPool!;
     const child = await pool.retain(this.processorFile);

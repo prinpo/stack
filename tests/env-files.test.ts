@@ -98,7 +98,7 @@ console.log("STACK_ENV_RESULT=" + JSON.stringify({ mode: config.mode, host: conf
     });
     await writeFile(
       join(cwd, "env/server/.env.development.local"),
-      "STACK_ENV_FILE_SECRET=synthetic-sandbox-credential\nJOBS_CONCURRENCY=7\nEXAMPLE_AUTH_MAIL_URL=https://mail.example.test\n",
+      "STACK_ENV_FILE_SECRET=synthetic-sandbox-credential\nJOBS_CONCURRENCY=7\nEXAMPLE_AUTH_MAIL_URL=smtp://mail.example.test:1025\n",
     );
     await writeFile(
       join(cwd, "env/client/.env.development.local"),
@@ -110,7 +110,7 @@ console.log("STACK_ENV_RESULT=" + JSON.stringify({ mode: config.mode, host: conf
       name: "personal",
       secret: "synthetic-sandbox-credential",
       concurrency: 7,
-      mailUrl: "https://mail.example.test",
+      mailUrl: "smtp://mail.example.test:1025",
     });
 
     const production = load("env/server", "production");
@@ -128,7 +128,7 @@ console.log("STACK_ENV_RESULT=" + JSON.stringify({ mode: config.mode, host: conf
       SERVER_SECRET_DYNAMIC: "demo-only-server-secret-dynamic-production",
     });
     expect(production).not.toHaveProperty("secret");
-    expect(production.mailUrl).toBe("http://127.0.0.1:8025");
+    expect(production.mailUrl).toBe("smtp://127.0.0.1:1025");
     await writeFile(
       join(cwd, "env/server/.env.production.local"),
       "STACK_ENV_FILE_SECRET=synthetic-production-credential\n",

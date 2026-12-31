@@ -30,9 +30,7 @@ Edit `src/routes/index.tsx` to change the home page. Use the generated `AGENTS.m
 
 Start with the [documentation entry point](docs/consumer/README.md), [capability map](docs/consumer/capabilities.md), and [application patterns](docs/consumer/application-patterns.md). The references cover all Stack-owned helpers and operational CLI workflows; native APIs link to upstream documentation.
 
-Stack 0.1.5 applies pending database migrations during development startup. See the [0.1.4 to 0.1.5 upgrade guide](docs/consumer/migration-0.1.4.md) to remove a migration hook or keep manual control.
-
-Upgrading from 0.1.2? Follow the [migration guide](docs/consumer/migration-0.1.2.md) to regenerate environment accessors and simplify development scripts.
+Upgrading an existing app? Follow the [Stack upgrade checklist](docs/consumer/upgrades/README.md) before starting development. From 0.2.0, managed development can apply pending SQL, including uncommitted migrations.
 
 ## Monorepo development
 
@@ -54,7 +52,7 @@ Stack requires Bun. Linux is the tested CLI platform; other operating systems ar
 
 Use the application's installed executable with `bunx --no-install stack`, or from package scripts. See [application configuration](docs/consumer/application-patterns.md) for standalone manifests and [CLI workflows](docs/consumer/cli.md) for diagnostics, logs, schema operations, development, and builds.
 
-Blocks remain independently composable wherever their underlying libraries allow. Applications own product UI, business rules, provider integrations, and deployment infrastructure.
+Blocks remain independently composable wherever their underlying libraries allow. Use [headless forms](docs/consumer/forms.md) to share validation between the browser, API and jobs. The [Email Block](docs/consumer/email.md) sends notifications and Auth messages through SMTP, Resend, Postmark, SendGrid or a custom adapter. Applications own product UI, business rules, provider integrations, and deployment infrastructure.
 
 ## Attribution
 

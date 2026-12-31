@@ -13,9 +13,13 @@ import {
   startApplicationJobs,
 } from "./jobs/lifecycle";
 import { type ServeAppPluginsOptions, serveAppPlugin } from "./serve-app";
+import { assertStartupAllowed } from "./startup-guard";
+import { duration, shutdownDeadline } from "./timeouts";
 
 export type StartServerOptions<App extends AnyElysia = AnyElysia> = ServeAppPluginsOptions & {
   env?: ServerEnvOptions;
+  /** Total signal shutdown budget in milliseconds without a Jobs runtime. Defaults to 30,000. */
+  shutdownTimeoutMs?: number;
   /** Replace the default app.stop() action on SIGINT/SIGTERM. Stack owns logging and exit status. */
   onStop?: (status: number, app: App) => void | Promise<void>;
 };
@@ -23,48 +27,55 @@ export type StartServerOptions<App extends AnyElysia = AnyElysia> = ServeAppPlug
 /** Validate configuration before importing application modules or opening a listener. */
 export async function startServer<App extends AnyElysia>(
   loadApplication: () => Promise<{ app: App }>,
-  { env, onStop, ...options }: StartServerOptions<App> = {},
+  { env, onStop, shutdownTimeoutMs = 30_000, ...options }: StartServerOptions<App> = {},
 ): Promise<App> {
+  assertStartupAllowed();
+  duration(shutdownTimeoutMs, "shutdownTimeoutMs", true);
   const selected = process.env._SERVE_CLIENT === "0" ? { ...env, client: false as const } : env;
   const acquired = Promise.withResolvers<App | undefined>();
   let application: App | undefined;
-  let stopping = false;
+  const stopping = new AbortController();
   const shutdown = async (status: number) => {
-    if (stopping) return;
-    stopping = true;
-    process.exitCode = status;
-    const grace = application ? applicationJobsShutdownTimeout(application) : 30000;
-    if (grace !== undefined) {
-      // Unref keeps normal cleanup fast; the deadline also bounds non-cooperative handlers.
-      setTimeout(
-        () => process.exit(process.exitCode ?? status),
-        Math.min(2_147_483_647, grace + jobsCleanupTimeoutMs),
-      ).unref();
-    }
+    if (stopping.signal.aborted) return;
+    stopping.abort(status);
+    // A short HTTP budget must never preempt Kit's process-group escalation.
+    // Once the loader returns, the acquired app determines its own budget.
+    const progress = { status, phase: "waiting for application startup" };
+    let deadline = application
+      ? undefined
+      : shutdownDeadline("HTTP", 30_000 + jobsCleanupTimeoutMs, progress);
     console.error(chalkStderr.red("Stopping..."));
     try {
       const app = await acquired.promise;
       if (!app) return;
-      try {
-        await app.server?.stop(false);
-      } finally {
+      clearTimeout(deadline);
+      const grace = applicationJobsShutdownTimeout(app);
+      const budget = grace === undefined ? shutdownTimeoutMs : grace + jobsCleanupTimeoutMs;
+      deadline = shutdownDeadline("HTTP", budget, progress);
+      const attempt = async (phase: string, action: () => unknown) => {
+        progress.phase = phase;
         try {
-          await closeApplicationJobs(app);
-        } finally {
-          if (onStop) await onStop(status, app);
-          else if (app.server) await app.stop();
+          await action();
+        } catch (error) {
+          // A later cleanup step may hang, so record each failure immediately.
+          progress.status = 1;
+          process.exitCode = 1;
+          console.error(error);
         }
-      }
-    } catch (error) {
-      console.error(error);
-      process.exitCode = 1;
-      // A failed custom action must not leave the HTTP listener running.
-      try {
-        if (application?.server) await application.stop();
-      } catch {
-        /* Preserve the original shutdown failure. */
-      }
+      };
+      await attempt("draining requests", () => app.server?.stop(false));
+      await attempt("closing Jobs producer", () => closeApplicationJobs(app));
+      await attempt("application cleanup", async () => {
+        if (onStop) await onStop(status, app);
+        else if (app.server) await app.stop();
+      });
+      // A failed shutdown step must not leave the HTTP listener running.
+      if (progress.status === 1 && app.server)
+        await attempt("stopping HTTP listener", () => app.stop());
     } finally {
+      if (progress.status === 1) process.exitCode = 1;
+      progress.phase = "waiting for process exit";
+      deadline?.unref();
       removeSignals();
       // Release the managed process group as soon as application cleanup completes.
       if (process.env._STACK_LOCAL_SESSION === "1" && process.connected)
@@ -85,11 +96,12 @@ export async function startServer<App extends AnyElysia>(
   process.on("SIGTERM", terminate);
   try {
     const config = await loadServerEnv(selected);
-    if (config.mode === "production") await migrateProductionDatabase();
+    if (config.mode === "production") await migrateProductionDatabase(stopping.signal);
+    stopping.signal.throwIfAborted();
     const { app } = await loadApplication();
     application = app;
     acquired.resolve(app);
-    if (stopping) return app;
+    if (stopping.signal.aborted) return app;
 
     if (config.mode === "production" && selected?.client !== false) {
       const custom = options.transformIndexHtml;
@@ -107,19 +119,24 @@ export async function startServer<App extends AnyElysia>(
     }
 
     app.onStop(() => {
-      if (!stopping) removeSignals();
+      if (!stopping.signal.aborted) removeSignals();
     });
     await app.modules;
     await validateApplicationAuth(app);
-    if (stopping) return app;
+    if (stopping.signal.aborted) return app;
     await startApplicationJobs(app);
-    if (stopping) return app;
+    if (stopping.signal.aborted) return app;
     app.listen({ hostname: config.host, port: config.port });
     console.log(`API listening at ${app.server?.url}`);
     return app;
   } catch (error) {
     acquired.resolve(undefined);
-    if (stopping && application) return application;
+    if (stopping.signal.aborted) {
+      if (application) return application;
+      // Kit has finished stopping its process group. A top-level rejection
+      // would replace the original signal status with Bun's generic failure.
+      process.exit(stopping.signal.reason);
+    }
     removeSignals();
     if (application) {
       try {

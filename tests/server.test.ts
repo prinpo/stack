@@ -2,7 +2,7 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 
-import { Elysia, serveApp } from "../src/server";
+import { Elysia, serveApp, startServer } from "../src/server";
 import { createTestDirectory } from "./test-utils/directory";
 
 const directories: string[] = [];
@@ -15,6 +15,15 @@ afterEach(async () => {
   for (const directory of directories.splice(0))
     await rm(directory, { recursive: true, force: true });
 });
+
+test.each([-1, 0.1, NaN, Infinity, 2_147_483_648])(
+  "startServer rejects an invalid shutdown timeout %s before loading the app",
+  async (shutdownTimeoutMs) => {
+    const load = vi.fn(async () => ({ app: new Elysia() }));
+    await expect(startServer(load, { shutdownTimeoutMs })).rejects.toThrow("shutdownTimeoutMs");
+    expect(load).not.toHaveBeenCalled();
+  },
+);
 
 async function application({
   apiPrefix = "/api",

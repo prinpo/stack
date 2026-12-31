@@ -24,3 +24,6 @@ _Avoid_: Jobs server
 
 **i18n Block**:
 The optional Block for localizing an application's frontend and backend with application-owned translations.
+
+**Email Block**:
+The optional Block for sending application email through interchangeable delivery adapters.

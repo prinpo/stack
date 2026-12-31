@@ -1,4 +1,6 @@
 {
   "about": "Jak to działa",
-  "language": "Język"
+  "language": "Język",
+  "nameRequired": "Podaj nazwę notatnika.",
+  "saveFailed": "Nie udało się zapisać notatnika. Spróbuj ponownie."
 }

@@ -83,7 +83,7 @@ Keep the import of `./jobs` inside the loader so `startJobsWorker` can validate 
 | Local build | Run `stack build`, then `stack preview`. Preview starts dependencies from `docker-compose.preview.yml` when present and runs the built app and worker locally.                            |
 | Production  | Supervise `stack start` for HTTP and `stack worker` for each worker replica. A worker-only build needs just `stack worker`. Apply database migrations before starting production workers. |
 
-`stack worker --check` opens a fresh worker runtime with the selected deployment configuration, initializes Redis and handlers, then closes its resources before fetching jobs. Use it as a deployment preflight. Monitor running consumers and queue progress separately. See [CLI commands and profiles](cli.md#lifecycle-and-profiles).
+`stack worker --check` opens a fresh worker runtime with the selected deployment configuration, initializes Redis and handlers, then closes its resources before fetching jobs. Use it as a deployment preflight. Run `bunx --no-install stack jobs dashboard` from the source app to [monitor queues, workers and job progress](jobs-dashboard.md). See [CLI commands and profiles](cli.md#lifecycle-and-profiles).
 
 ## Shared setup and startup
 
@@ -240,6 +240,10 @@ Stack owns `JOBS_SHUTDOWN_TIMEOUT_MS`, a nonnegative integer defaulting to `3000
 
 Standard signal shutdown, managed development termination, and server-environment restarts allow the configured grace period plus 2,500 milliseconds for connection cleanup before forced process termination. In projects with a worker entry, editing server code or its shared imports drains and restarts HTTP and the worker while Compose stays available. Standalone runtimes do not terminate the caller's process, and already scheduled native retry timers can briefly keep it alive after cleanup.
 
+`startJobsWorker` supervises every consuming queue, including after native pause and resume. If a BullMQ worker’s `run()` rejects or returns unexpectedly, Stack writes the runtime name, queue alias and queue name to stderr and calls the configured `onError` with the failure. The original rejection is available as `error.cause`. This diagnostic remains active with `logging: false`. The first failure starts bounded shutdown of the entire worker host. After cleanup or at the deadline, it exits with status 1 so the supervisor can restart it.
+
+A Redis `error` event alone still goes through `onError` and allows reconnection. If the callback throws or rejects, Stack reports the callback error to stderr and continues processing. Failed job attempts retain their retry policy. Native pause, `runtime.close()`, signal shutdown and `stack worker --check` do not trigger the failure path. Use `runtime.close()` to stop the host cleanly. Closing an individual native consumer can end its loop while the host still expects to process that queue.
+
 ## Local infrastructure and scope
 
 Put Redis in `docker-compose.dev.yml` with a `redis-cli ping` healthcheck. Existing `stack dev` starts Compose and waits before application startup; the jobs runtime then checks its actual configured connection. Production requires a separately provisioned datastore and also gates HTTP on jobs readiness. The full-stack example demonstrates healthchecked Redis, application-owned connection settings, custom phases, `add`, `run`, and checked retrieval.
@@ -249,6 +253,8 @@ Bulk helpers, schedulers, typed flows, browser submission/subscriptions, and ric
 ## Shared job context
 
 Use `defineJobContext` once to provide application dependencies. Import the returned job-definition helper into each job that uses this context. Stack runs setup once for the worker host, shares its value across those jobs and queues, and awaits registered cleanup on graceful shutdown. The HTTP producer skips setup. The second handler argument combines these dependencies with an attempt-specific `logger` supplied by Stack.
+
+Register cleanup as soon as you acquire each resource. If the host stops during setup, Stack starts disposing registered resources in reverse order, even while a loader is pending. An asynchronous acquisition can finish after shutdown. In that case, check `resources.disposed` and close the newly acquired resource directly before returning from setup.
 
 ```ts
 // src/server/jobs/context.ts
@@ -321,4 +327,6 @@ Jobs can use ordinary application services and injected database clients. Put re
 
 The full-stack saveMessage job injects Drizzle, keys results by operationId, upserts a durable job_results row and returns the committed result. Its database row survives BullMQ retention/removal. Include business writes and a processed-operation record in one native database transaction when they must commit together. For reliable database-to-Redis dispatch, use an application transactional outbox: commit the business mutation and outbox row together, enqueue committed rows with a stable jobId, then mark publication after acknowledgement. Retried delivery still requires an application conflict/idempotency policy; Redis is not enlisted in the SQL transaction.
 
-QueueDash stays an optional development Compose tool. Applications choose their own production dashboard or omit one.
+## Monitor queues and workers
+
+Run `bunx --no-install stack jobs dashboard` alongside development to open Stack’s [read-only dashboard](jobs-dashboard.md). It discovers queues and definitions from the same registry, displays worker connections and retained jobs, and hides inputs, results, errors and logs by default. For authorized production inspection, keep the UI on your workstation and follow the [remote Redis setup](jobs-dashboard.md#connect-to-a-remote-deployment). The full-stack example also has a separate opt-in QueueDash Compose profile for submitting demo jobs.

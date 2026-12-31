@@ -75,6 +75,15 @@ const require = createRequire(import.meta.url);
 let reactInstalled = false;
 try { require.resolve("react"); reactInstalled = true; } catch {}
 if (reactInstalled) throw new Error("Backend-only validation must run without React");
+const formsBuild = await Bun.build({
+  entrypoints: ["forms", "forms/typebox", "forms/zod"].map(path => require.resolve("@prinpo/stack/" + path)),
+  target: "browser", metafile: true,
+});
+if (!formsBuild.success) throw new AggregateError(formsBuild.logs, "Forms browser build failed");
+for (const path of Object.keys(formsBuild.metafile.inputs)) {
+  if (["/elysia/", "/bullmq/", "/react/", "/drizzle-orm/", "/forms/elysia.ts"].some(part => path.includes(part)))
+    throw new Error("Unexpected forms dependency: " + path);
+}
 const pkg = await import("@prinpo/stack/package.json");
 if (pkg.version !== ${JSON.stringify(version)}) throw new Error("Wrong package version");
 if(eq !== upstreamEq || typeof sql !== "function" || typeof defineRelations !== "function") throw new Error("Broken database core forwarding");
@@ -90,6 +99,22 @@ if (await response.text() !== "packed" || isStructuredApiError(null)) throw new 
 `,
     );
     command(["bun", "--no-env-file", "backend.ts"], consumer, env);
+    const packageRoot = join(consumer, "node_modules/@prinpo/stack");
+    await mkdir(join(consumer, "src"), { recursive: true });
+    await writeFile(
+      join(consumer, "src/email.ts"),
+      `${await documentedExample(packageRoot, "email.md", "Send a notification", "ts")}
+import nodemailer, { createTransport } from "@prinpo/stack/email/nodemailer";
+if (nodemailer.createTransport !== createTransport) throw new Error("Broken Nodemailer forwarding");
+const transport = createTransport({ jsonTransport: true });
+const info = await transport.sendMail({ from: "sender@example.test", to: "ada@example.test", text: "local" });
+if (!info.message) throw new Error("Missing native Nodemailer transport");
+`,
+    );
+    command(["bun", "--no-env-file", "src/email.ts"], consumer, env);
+    const forms = await documentedExample(packageRoot, "forms.md", "Try a complete request", "ts");
+    await writeFile(join(consumer, "src/forms.ts"), forms);
+    command(["bun", "--no-env-file", "src/forms.ts"], consumer, { ...env, NODE_ENV: "production" });
     const cli = join(consumer, "node_modules/.bin/stack");
     if (!command([cli, "--version"], consumer, env).includes(version))
       throw new Error("Installed CLI reports the wrong version");
@@ -97,7 +122,6 @@ if (await response.text() !== "packed" || isStructuredApiError(null)) throw new 
       throw new Error("Installed i18n command reports the wrong GT version");
 
     // Add the application's UI peers and toolchain only after backend-only validation.
-    const packageRoot = join(consumer, "node_modules/@prinpo/stack");
     const documentedManifest = JSON.parse(
       await documentedExample(packageRoot, "application-patterns.md", "package.json", "json"),
     );
@@ -127,7 +151,6 @@ if (await response.text() !== "packed" || isStructuredApiError(null)) throw new 
       env,
     );
     await validateInitializer(tarball, version, cli, env);
-    await mkdir(join(consumer, "src"), { recursive: true });
     await writeFile(
       join(consumer, "src/index.html"),
       await documentedExample(packageRoot, "frontend.md", "Browser entry and mounting", "html"),
@@ -146,10 +169,31 @@ if (await response.text() !== "packed" || isStructuredApiError(null)) throw new 
       'import { createRootRoute } from "@prinpo/stack/react"; export const Route = createRootRoute();',
     );
     command([cli, "build"], consumer, env);
+    // Exercise both the Node config bundle and Bun's source plugins outside the workspace.
+    await writeFile(
+      join(consumer, "src/denied.ts"),
+      'new URL("./index.html", import.meta.url); export * from "@prinpo/stack/server";',
+    );
+    command(
+      [
+        "node",
+        "--input-type=module",
+        "-e",
+        `
+      import {build} from "vite";
+      import {rejects} from "node:assert/strict";
+      await rejects(build({logLevel:"silent", build:{write:false, rolldownOptions:{input:"src/denied.ts"}}}),
+        /Server-only import in browser code: @prinpo\\/stack\\/server/);
+    `,
+      ],
+      consumer,
+      env,
+    );
     await writeFile(
       join(consumer, "dev-probe.ts"),
       `
 import {createServer} from "vite";
+import {rejects} from "node:assert/strict";
 const server=await createServer({server:{host:"127.0.0.1",port:0,strictPort:false},optimizeDeps:{force:true}});
 try {
   await server.listen();
@@ -158,6 +202,8 @@ try {
   const early=await server.transformRequest("/@fs"+process.cwd()+"/node_modules/@prinpo/stack/src/react.tsx");
   if(!early)throw new Error("Missing cold-start Stack mounting helper");
   if(!early.code.includes("@tanstack_react-router.js"))throw new Error("Cold start serves unoptimized Router and its CommonJS useSyncExternalStoreWithSelector dependency");
+  await rejects(server.transformRequest("/denied.ts"), /Server-only import in browser code: @prinpo\\/stack\\/server/);
+  await rejects(server.transformRequest("/@fs"+process.cwd()+"/node_modules/@prinpo/stack/src/server.ts"), /Server-only import/);
   const origin=server.resolvedUrls.local[0];
   await fetch(new URL("/",origin));
   const entry=await (await fetch(new URL("/main.tsx",origin))).text();
@@ -179,6 +225,7 @@ try {
     );
     command(["bun", "--no-env-file", "dev-probe.ts"], consumer, env);
     await rm(join(consumer, "dev-probe.ts"));
+    await rm(join(consumer, "src/denied.ts"));
     await readFile(join(consumer, "dist/client/index.html"));
     command([join(consumer, "node_modules/.bin/tsc"), "--noEmit"], consumer, env);
     await validateDatabaseConsumer(consumer, cli, env);

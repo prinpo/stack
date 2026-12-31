@@ -1,3 +1,4 @@
+import { formBody } from "@prinpo/stack/forms/elysia";
 import { Elysia } from "@prinpo/stack/server";
 
 import { db } from "../database";
@@ -10,6 +11,8 @@ export const notebookRoutes = new Elysia()
   .get("/api/notebooks", () =>
     db.query.notebooks.findMany({ with: { notes: true }, orderBy: { id: "asc" } }),
   )
-  .post("/api/notebooks", ({ body }) => db.insert(notebooks).values(body).returning(), {
-    body: createNotebookBody,
-  });
+  .post(
+    "/api/notebooks",
+    ({ body }) => db.insert(notebooks).values(body).returning(),
+    formBody(createNotebookBody, ["name"]),
+  );

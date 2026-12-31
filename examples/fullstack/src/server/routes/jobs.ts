@@ -1,14 +1,15 @@
+import { formBody } from "@prinpo/stack/forms/elysia";
 import { Elysia } from "@prinpo/stack/server";
 
+import { formatMessageInput, saveMessageInput } from "../../validation/messages";
 import { setupPlugin } from "../plugins/setup";
-import { formatMessageInput, saveMessageInput } from "../validation/messages";
 
 export const jobRoutes = new Elysia()
   .use(setupPlugin)
   .post(
     "/api/jobs/format",
     ({ body, jobs }) => jobs.utilities.run.formatMessage(body, { timeoutMs: 5000 }),
-    { body: formatMessageInput },
+    formBody(formatMessageInput, ["text"]),
   )
   .post(
     "/api/jobs/format/queued",
@@ -16,7 +17,7 @@ export const jobRoutes = new Elysia()
       const job = await jobs.utilities.add.formatMessage(body);
       return { id: job.id };
     },
-    { body: formatMessageInput },
+    formBody(formatMessageInput, ["text"]),
   )
   .get("/api/jobs/format/:id", async ({ params, jobs, apiError }) => {
     const job = await jobs.utilities.inspect.formatMessage(params.id);
@@ -36,5 +37,5 @@ export const jobRoutes = new Elysia()
       });
       return { id: job.id, operationId: body.operationId };
     },
-    { body: saveMessageInput },
+    formBody(saveMessageInput, ["text"]),
   );

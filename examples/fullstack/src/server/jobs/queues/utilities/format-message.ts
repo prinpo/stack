@@ -1,4 +1,4 @@
-import { formatMessageInput } from "../../../validation/messages";
+import { formatMessageInput } from "../../../../validation/messages";
 import { appJob } from "../../context";
 
 export const formatMessage = appJob({

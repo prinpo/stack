@@ -7,5 +7,5 @@ export const i18n = createI18nServer({
   config,
   source,
   loadDictionary: async (_locale, fileLocale) =>
-    (await import(`./server/${fileLocale}.json`)).default,
+    fileLocale === "pl" ? (await import("./server/pl.json")).default : source,
 });

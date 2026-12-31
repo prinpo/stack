@@ -21,7 +21,7 @@ bunx --no-install stack build --env staging
 
 Build sets `NODE_ENV=production`, chooses `APP_ENV` from `--env`, inherited `APP_ENV`, or production, and validates static settings without resolving dynamic deployment credentials. Classify deployment-specific settings as dynamic; a static setting with a dynamic dependency fails validation. See [environment](env.md) for schema rules.
 
-Stack removes the previous manifest and its owned client, server, and database outputs. It builds browser code through the local Vite+ toolchain and uses Bun to validate server and worker entry points before packaging their modules. It writes `dist/manifest.json` after the build and any registered `post` script succeed. The summary reports Stack version, profile, uncompressed output bytes, and build times.
+Stack removes the previous manifest and its owned client, server, and database outputs. It builds browser code through the local Vite+ toolchain and uses Bun to validate server and worker entry points before packaging their modules. It writes `dist/manifest.json` after the build and any registered `post` script succeed. The summary measures the enabled client, server (including worker) and database directories after build scripts finish. `Total` sums those rows. `Standalone` reports the entire deployment separately, including the copied artifacts, manifest, schemas and installed runtime packages. Use that number for a deployment budget and the frontend row for browser assets. Counts are uncompressed regular-file bytes, excluding directories and symlinks. Filesystem allocation, archive sizes and network transfer will differ.
 
 | Artifact             | Purpose                                                                                                    |
 | -------------------- | ---------------------------------------------------------------------------------------------------------- |
@@ -40,15 +40,40 @@ When root `drizzle.config.ts` enables the managed database, build requires exist
 
 ## Standalone directory
 
-Run `bun run build --standalone` with a `"build": "stack build"` script, or run `bunx --no-install stack build --standalone`. Install the workspace first. Declare Stack and the packages your app imports at runtime in `dependencies`. Stack supplies Varlock for local generated accessors. [Regenerate older modules](migration-0.1.2.md#regenerate-environment-accessors) that import `varlock/env` directly. Build shared packages first if their exports point to compiled output.
+Run `bun run build --standalone` with a `"build": "stack build"` script, or run `bunx --no-install stack build --standalone`. Install the workspace first. Declare Stack and the packages your app imports at runtime in `dependencies`. Stack supplies Varlock for local generated accessors. [Regenerate older modules](upgrades/README.md) that import `varlock/env` directly. Build shared packages first if their exports point to compiled output.
 
 Copy the entire `dist/standalone/` directory, preserving relative symlinks, to a host with Bun and a matching operating system and architecture. From that directory run `bun run start` for HTTP or `bun run worker` for the worker. No workspace checkout or install step is needed. A container can use `COPY --from=build /repo/apps/shop/dist/standalone/ /app/` with `WORKDIR /app`.
 
 The directory contains the manifest, applicable build outputs, installed production dependencies, workspace package code, and conventional client/server `.env.schema` files. Stack skips dotenv value files. Supply deployment values separately. Keep secrets out of schemas, source, public assets and package scripts. Ship additional provider files, custom schema locations or startup tools outside the packaged trees separately. The next build clears the old standalone directory.
 
-Stack omits its own build and development tools and includes Drizzle Kit when it packages managed migrations. Application dependencies are preserved even when loaded indirectly. Put packages used only to build browser assets in `devDependencies` to keep them out of the runtime unless another production dependency needs them.
+Stack keeps the application's production dependency graph, even for packages loaded indirectly. This includes React and React DOM when declared as production dependencies. Put browser-only dependencies in `devDependencies` if no runtime code needs them.
+
+For Stack itself, the default build traces the installed entry points used by the shipped server, worker, compiled database config and linked packages. Literal imports such as `await import("@prinpo/stack/jobs")` work without bundling application code. Stack omits unused Blocks’ dependencies, development tools and redundant files such as source maps and declarations in its own pinned packages. Managed migrations keep the native Drizzle Kit executable and its entry points. Declare Kit directly if the app also needs Kit’s programmatic APIs. OpenAPI’s ordinary `openapi()` plugin can run without shipping a compiler. Keep TypeScript and any sources or tools you use for runtime declaration generation available separately.
+
+Stack conservatively keeps its full runtime for computed package imports, CommonJS loaders, package import maps, aliases of the same Stack installation and startup scripts. That includes registered `start.pre` or `worker.pre` scripts and Bun’s `prestart`, `poststart`, `preworker` and `postworker` hooks. For custom loaders, separately supplied plugins or scripts run outside these commands, request that behavior explicitly.
+
+```sh
+bunx --no-install stack build --standalone-full
+```
+
+Both modes omit Stack's development tools and skip Kit without managed migrations unless another production dependency requires them. The full option changes Stack dependency selection only. It cannot discover extra application files or install missing dependencies.
 
 For local packages, include assets under `src`, `lib`, `dist`, `assets` or `public`, or list their top-level directory in the package's `files`. Stack also follows the top-level directories named by `exports`, `main` and `module`. It skips source symlinks and reconstructs dependency links inside the artifact. Verify startup outside the repository to catch undeclared dependencies or missing runtime files.
+
+### Example deployment sizes
+
+These Linux x64 measurements use Bun 1.4.5 and `stack build --standalone`. Both totals count the complete deployment in decimal MB. The baseline at `feced1c` already excluded Stack’s build tools. The current build traces runtime dependencies. The client column is part of the current total, and reductions use unrounded bytes.
+
+| App              | Baseline MB | Current MB | Reduction | Client MB |
+| ---------------- | ----------: | ---------: | --------: | --------: |
+| Gallery          |      118.99 |      16.56 |     86.1% |      0.30 |
+| API              |      118.70 |      10.79 |     90.9% |         — |
+| Shop with worker |      119.00 |      19.41 |     83.7% |      0.30 |
+| Fullstack        |      218.44 |      57.72 |     73.6% |      0.63 |
+
+The first three apps use an installed tarball from the [monorepo example](https://github.com/prinpo/stack/tree/main/examples/monorepo). The [fullstack example](https://github.com/prinpo/stack/tree/main/examples/fullstack) uses the source link with managed SQLite migrations, Auth, OpenAPI, translations and a jobs worker. Its current build also includes shared form validation and SMTP delivery through Nodemailer. None of the other three deployments includes Nodemailer. The [jobs dashboard](jobs-dashboard.md) runs from the source app and its assets stay out of all four deployments.
+
+For example, the baseline gallery carried the TypeScript compiler and Drizzle ORM through unused integrations. In the fullstack build, the pinned Kit package alone went from 99.68 MB to 7.09 MB by keeping the migration executable and package entry points. Your packages, platform, scripts and migration history affect the result.
 
 ## Startup and reusable artifacts
 
@@ -85,7 +110,7 @@ Use the same build for both services. Finish migrations, then run `stack worker 
 
 During a rolling deployment, make every consumer understand a new job name or input shape before enabling producers that submit it. Unknown job names and inputs rejected by the worker schema fail permanently. For an incompatible payload, register a distinct job name and keep the old handler until queued, delayed, and retrying work has drained.
 
-Monitor live queue progress alongside process status. Infrastructure errors, including an unexpected consumer-loop rejection, go to the runtime’s `onError` callback (by default, `console.error`). A stopped consumer loop can leave the process alive. A growing waiting queue with no completions warrants checking the worker logs and restarting the affected replica. See [job logging and business results](jobs.md#job-logging-and-database-results).
+Configure your supervisor to restart a worker that exits with status 1. If any queue’s consumer loop stops unexpectedly, Stack logs the runtime and queue to stderr, closes all queues in that process, and exits 1. Ordinary job failures and temporary Redis errors leave the worker running. Monitor queue progress as well as process status to catch a blocked consumer or a prolonged outage. See [worker shutdown](jobs.md#standalone-runtime-and-shutdown).
 
 ## Serving behavior
 
@@ -96,6 +121,8 @@ Use [backend serving helpers](backend.md) for custom assets, API prefixes, or HT
 ## Shutdown and diagnosis
 
 `startServer` handles SIGINT/SIGTERM, reports stopping, and calls `app.stop()` by default. Stack stops HTTP admission, waits for admitted requests, then closes that process’s jobs producer before the application cleanup callback. A worker receiving SIGTERM drains its own active attempts within `JOBS_SHUTDOWN_TIMEOUT_MS`. Attach native application `onStop` hooks to close database clients and other resources. A custom `onStop(status, app)` startup option replaces the default stop action; it must perform the required shutdown. Failures are reported with a failing exit status, and Stack still attempts to stop the listener. See [backend helper options](backend.md).
+
+Without a Jobs producer, `startServer` gives HTTP requests and cleanup 30 seconds in total by default. Set `shutdownTimeoutMs` in the [startup options](backend.md#shutdown-and-resource-ownership) to fit your deployment. With Jobs, allow the configured Jobs grace period plus 2,500 ms before supervisor escalation.
 
 Production logging uses native JSON stdout and disables default development file persistence. Send stdout/stderr to deployment-owned aggregation. `stack logs` reads local event files; it does not fetch remote production logs. Diagnose startup from the failing phase's actual output: manifest/artifact checks, configuration resolution, migration, auth validation, then listen. Read [logging](logger.md) for public error projection and application request context.
 

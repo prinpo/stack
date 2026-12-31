@@ -22,7 +22,7 @@ For direct execution, `bun --no-env-file` also disables Bun dotenv loading.
 
 ## Initialize a project
 
-For multiple apps follow [the workspace walkthrough](monorepo.md). Existing apps can [upgrade from 0.1.2](migration-0.1.2.md) in place.
+For multiple apps follow [the workspace walkthrough](monorepo.md). Existing apps can [upgrade](upgrades/README.md) in place.
 
 From the parent directory, run `bunx @prinpo/stack init`. It asks for a lowercase unscoped npm package name or a workspace path, then optional Zed/VS Code settings. Both or neither editor can be selected. All prompts finish before files are created.
 
@@ -53,6 +53,7 @@ Bun is required. Standalone initialization also requires Git. Linux is tested; t
 | ------------------------------------------ | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | Inspect a new or unfamiliar application    | `bunx --no-install stack doctor --json`               | Detected entry points, schema directories, Compose, database migrations, auth files, and configured locales |
 | Verify a built worker before deployment    | `bunx --no-install stack worker --check`              | Server configuration, datastore and handler initialization succeed in a fresh worker process                |
+| Monitor queues and worker connections      | `bunx --no-install stack jobs dashboard`              | [Read-only dashboard](jobs-dashboard.md) with live status, retained data and optional remote access         |
 | Inspect recent request failures            | `bunx --no-install stack logs errors --json`          | Persisted local error events                                                                                |
 | Trace one request                          | `bunx --no-install stack logs <request-id> --json`    | Persisted events selected by the native request selector                                                    |
 | Watch a reproduction                       | `bunx --no-install stack logs --follow --json`        | New local events as newline-delimited JSON                                                                  |
@@ -112,7 +113,7 @@ export default defineConfig({
 });
 ```
 
-For a managed database, `stack dev` applies existing migrations on the `development` profile before the pre script. Use `database: { dev: "manual" }` to keep development migrations explicit. See [upgrading to 0.1.5](migration-0.1.4.md) for existing hooks.
+For a managed database, `stack dev` applies existing migrations on the `development` profile before the pre script. Use `database: { dev: "manual" }` to keep development migrations explicit. See [the upgrade checklist](upgrades/README.md) for existing hooks.
 
 Compose defaults to `managed` for both `dev` and `preview`. Use `start-only` to leave the project running or `external` to manage it independently. `database: "external"` leaves migrations under explicit ownership even if a root `drizzle.config.ts` exists. See [Compose dependencies](development.md#development-compose-dependencies) and [the database lifecycle](database.md#migration-ownership-and-diagnostic-boundaries).
 
@@ -251,7 +252,7 @@ bunx --no-install stack --version
 
 For these commands, `--env` takes precedence over inherited `APP_ENV`, then the default in the table applies. The profile selects runtime files for both the app and worker. Browser values compiled into the build keep their build-time values.
 
-Use `stack build --standalone` to include a [relocatable Bun deployment](production.md#standalone-directory) in `dist/standalone/`. Ordinary builds also clear a previous standalone directory.
+Use `stack build --standalone` to include a [relocatable Bun deployment](production.md#standalone-directory) in `dist/standalone/`. Use `stack build --standalone-full` for custom loaders that need all Stack runtime dependencies. The summary reports deployment bytes separately from browser assets. Ordinary builds also clear a previous standalone directory.
 
 ### Local build preview
 
