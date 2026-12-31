@@ -1169,6 +1169,109 @@ test("build names a relative runtime dependency outside the application", async 
   await expect(readFile(join(root, "app/dist/manifest.json"))).rejects.toThrow();
 });
 
+test("workspace doctor explains healthy apps, development settings and shared packages", async () => {
+  const root = await project({
+    "package.json": '{"workspaces":["apps/*","packages/*"]}',
+    "apps/shop/package.json": JSON.stringify({
+      name: "shop",
+      scripts: { dev: "portless --name storefront stack dev" },
+      dependencies: { "@prinpo/stack": version, ui: "workspace:*" },
+    }),
+    "apps/shop/bunfig.toml": "env = false",
+    "apps/shop/src/index.html": "",
+    "apps/shop/src/server/index.ts": "",
+    "apps/shop/src/server/worker.ts": "",
+    "apps/shop/drizzle.config.ts": "",
+    "apps/shop/migrations/initial/migration.sql": "",
+    "apps/shop/docker-compose.dev.yml": "",
+    "packages/ui/package.json": '{"name":"ui","dependencies":{"theme":"workspace:*"}}',
+    "packages/theme/package.json": '{"name":"theme"}',
+    "packages/tools/package.json": '{"name":"tools"}',
+  });
+  const result = run(join(root, "apps/shop"), ["doctor", "--workspace"]);
+  expect(result.status, result.stderr).toBe(0);
+  expect(result.stderr.trim()).toBe(`Prinpo Stack v${version} · doctor --workspace`);
+  expect(result.stdout).toContain("✓ All checks passed");
+  expect(result.stdout).toContain("1 Stack app · 2 shared packages · 1 other member");
+  expect(result.stdout).toContain("✓ shop  apps/shop");
+  expect(result.stdout).toContain("Frontend + Backend + Worker · Portless name: storefront");
+  expect(result.stdout).toContain("Drizzle (1 migration) · Dev Compose");
+  expect(result.stdout).toContain("✓ theme  packages/theme\n    Used by shop");
+  expect(result.stdout).toContain("✓ ui  packages/ui\n    Used by shop");
+  expect(result.stdout).toContain("Package names and links · bunfig.toml · 1 Portless name");
+  expect(result.stdout).toContain("Compatible: --frontend, --backend, --fullstack");
+  expect(result.stdout).not.toContain("\x1b");
+  const json = run(root, ["doctor", "--workspace", "--json"]);
+  expect(json.stderr).toBe("");
+  expect(JSON.parse(json.stdout)).toEqual({
+    applications: [
+      {
+        name: "shop",
+        path: "apps/shop",
+        portless: "storefront",
+        report: expect.any(Object),
+        dependencyIssues: [],
+      },
+    ],
+    packages: ["theme", "ui"],
+    starterIssues: { frontend: [], backend: [], fullstack: [] },
+    issues: [],
+  });
+});
+
+test("workspace doctor reports application failures with their local remedies", async () => {
+  const root = await project({
+    "package.json": '{"workspaces":["apps/*"]}',
+    "apps/api/package.json": JSON.stringify({
+      name: "api",
+      dependencies: { "@prinpo/stack": version },
+    }),
+    "apps/api/src/server/index.ts": "",
+    "apps/api/bunfig.toml": "env = false",
+    "apps/api/drizzle.config.ts": "",
+    "apps/api/stack.config.ts": 'export default {scripts:{dev:{pre:"prepare:dev"}}}',
+    "apps/invalid/package.json": JSON.stringify({
+      name: "invalid",
+      dependencies: { "@prinpo/stack": version },
+    }),
+    "apps/invalid/bunfig.toml": "env = false",
+    "apps/invalid/stack.config.ts": 'throw new Error("broken config")',
+  });
+  const result = run(root, ["doctor", "--workspace"]);
+  expect(result.status).toBe(1);
+  expect(result.stdout).toContain("! api  apps/api");
+  expect(result.stdout).toContain("! invalid  apps/invalid");
+  expect(result.stderr).toContain("! apps/api");
+  expect(result.stderr).toContain("Run stack db generate");
+  expect(result.stderr).toContain("prepare:dev is missing from package.json scripts");
+  expect(result.stderr).toContain("! apps/invalid");
+  expect(result.stderr).toContain("broken config");
+});
+
+test("workspace doctor groups repeated version conflicts across apps, packages and starters", async () => {
+  const manifest = JSON.stringify({
+    dependencies: { "@prinpo/stack": version, typescript: "catalog:" },
+  });
+  const root = await project({
+    "package.json": '{"workspaces":["apps/*","packages/*"],"catalog":{"typescript":"5.0.0"}}',
+    "apps/api/package.json": manifest,
+    "apps/api/bunfig.toml": "env = false",
+    "apps/api/src/server/index.ts": "",
+    "apps/ui/package.json": manifest,
+    "apps/ui/bunfig.toml": "env = false",
+    "apps/ui/src/index.html": "",
+    "packages/lib/package.json": manifest,
+  });
+  const result = run(root, ["doctor", "--workspace"]);
+  expect(result.status).toBe(1);
+  expect(result.stdout).toContain("! 1 dependency conflict");
+  expect(result.stdout).toContain("! packages/lib · 1 version conflict");
+  expect(result.stderr.match(/! typescript/g)).toHaveLength(1);
+  expect(result.stderr).toContain(`found 5.0.0 · expected ${devDependencies.typescript}`);
+  expect(result.stderr).toContain("Both apps, packages/lib · All starters");
+  expect(JSON.parse(run(root, ["doctor", "--workspace", "--json"]).stdout).issues).toHaveLength(4);
+});
+
 test("workspace doctor distinguishes apps and shared packages and reports conflicting names", async () => {
   const root = await project({
     "package.json": '{"workspaces":["apps/*","packages/*"]}',
@@ -1466,6 +1569,13 @@ test("workspace doctor reports conflicting listeners while skipping excluded app
   const report = JSON.parse(result.stdout);
   expect(report.applications).toHaveLength(2);
   expect(report.issues).toEqual(["Duplicate port 4200: one backend, two frontend"]);
+  const plain = run(root, ["doctor", "--workspace"]);
+  expect(plain.status).toBe(1);
+  expect(plain.stdout).toContain("! one  apps/one");
+  expect(plain.stdout).toContain("! two  apps/two");
+  expect(plain.stdout).toContain("Dev port: backend 4200");
+  expect(plain.stdout).toContain("Dev port: frontend 4200");
+  expect(plain.stderr).toContain("Duplicate port 4200: one backend, two frontend");
   await expect(readFile(join(root, "apps/one/resolved"))).rejects.toThrow();
 });
 
@@ -1566,7 +1676,13 @@ test("workspace doctor predicts the same React type conflict as init without bla
   expect(report.issues).toEqual([`init --frontend, --fullstack: ${issue}`]);
   const plain = run(root, ["doctor", "--workspace"]);
   expect(plain.status).toBe(1);
-  expect(plain.stderr).toContain(report.issues[0]);
+  expect(plain.stdout).toContain("✓ api  apps/api");
+  expect(plain.stdout).toContain("Compatible: --backend");
+  expect(plain.stdout).toContain("Blocked: --frontend, --fullstack");
+  expect(plain.stderr).toContain(
+    `! @types/react  found 19.3.0 · expected ${devDependencies["@types/react"]}`,
+  );
+  expect(plain.stderr).toContain("stack init --frontend, --fullstack");
 });
 
 test("workspace doctor checks all declared tools independently of starter compatibility", async () => {
@@ -1633,6 +1749,12 @@ test("workspace doctor reports all catalog and override conflicts even before th
   expect(result.status).toBe(1);
   const { issues, starterIssues } = JSON.parse(result.stdout);
   expect(issues).toHaveLength(5);
+  const plain = run(root, ["doctor", "--workspace"]);
+  expect(plain.status).toBe(1);
+  expect(plain.stdout).toContain("○ No Stack applications detected");
+  expect(plain.stdout).toContain("○ No shared packages detected");
+  expect(plain.stdout).toContain("Blocked: --frontend, --backend, --fullstack");
+  expect(plain.stderr).toContain("missing catalog entry");
   expect(starterIssues.backend).toHaveLength(3);
   expect(starterIssues.backend).toContain("Missing workspace catalog entry for @types/node.");
   for (const dep of ["typescript", "@types/bun"])

@@ -1,139 +1,198 @@
-import { existsSync, readFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { relative } from "node:path";
 
-import { memberDependencyIssues, planStarter, workspacePolicy } from "./init/dependencies";
-import { dependenciesOf, requirements, workspaceMembers, workspaceRoot } from "./workspace";
+import { color, doctorSection, intro } from "./output";
+import { type Application, type DevelopmentPort, inspectWorkspace } from "./workspace-inspection";
 
-function textFile(path: string) {
-  return existsSync(path) ? readFileSync(path, "utf8") : "";
+type WorkspaceInspection = ReturnType<typeof inspectWorkspace>;
+
+function details(...items: (string | number | false | undefined)[]) {
+  return items.filter(Boolean).join(" · ");
+}
+
+function count(n: number, noun: string) {
+  return `${n} ${noun}${n === 1 ? "" : "s"}`;
+}
+
+function applicationDetail(app: Application, ports: DevelopmentPort[]) {
+  const { report, portless } = app;
+  if (!report) return "Could not inspect application";
+  const { frontend, backend, worker, database, auth, i18n, compose, previewCompose } = report;
+  const capabilities = [
+    frontend.enabled && "Frontend",
+    backend.enabled && "Backend",
+    worker.enabled && "Worker",
+  ]
+    .filter(Boolean)
+    .join(" + ");
+  const development = portless
+    ? `Portless name: ${portless}`
+    : ports.length &&
+      `Dev ${ports.length === 1 ? "port" : "ports"}: ${ports.map(({ area, port }) => area + " " + port).join(", ")}`;
+  const features = [
+    database.enabled && `Drizzle (${count(database.count, "migration")})`,
+    auth.enabled && "Better Auth",
+    i18n.enabled && "General Translation",
+    compose.enabled && "Dev Compose",
+    previewCompose.enabled && "Preview Compose",
+  ];
+  return [details(capabilities || "No application entry", development), details(...features)]
+    .filter(Boolean)
+    .join("\n");
+}
+
+function printChecks({ report, members, problems, conflicts, ports }: WorkspaceInspection) {
+  const { applications, packages, starterIssues } = report;
+  const starters = Object.entries(starterIssues);
+  const blocked = starters.filter(([, errors]) => errors.length).map(([kind]) => "--" + kind);
+  const compatible = starters.filter(([, errors]) => !errors.length).map(([kind]) => "--" + kind);
+  const memberConflicts = conflicts.filter(({ names }) => names.length);
+  const portless = applications.filter((app) => app.portless).length;
+  const listeners = [...ports.values()].flat().length;
+  doctorSection("Workspace checks", [
+    {
+      label: "Workspace structure",
+      present: !!members.length,
+      error: !!problems.size,
+      detail: members.length
+        ? details(
+            "Package names and links",
+            applications.length && "bunfig.toml",
+            portless && count(portless, "Portless name"),
+            listeners && count(listeners, "development port"),
+          )
+        : "No workspace members found",
+    },
+    {
+      label: "Dependency versions in existing apps and packages",
+      present: !!(applications.length || packages.length),
+      error: !!memberConflicts.length,
+      detail: memberConflicts.length
+        ? `${count(memberConflicts.length, "conflict")} with Stack’s tested versions`
+        : applications.length || packages.length
+          ? "No conflicts with Stack’s tested versions"
+          : "No Stack members to check",
+    },
+    {
+      label: "New apps (stack init)",
+      error: !!blocked.length,
+      detail: [
+        compatible.length && "Compatible: " + compatible.join(", "),
+        blocked.length && "Blocked: " + blocked.join(", "),
+      ]
+        .filter(Boolean)
+        .join("\n"),
+    },
+  ]);
+}
+
+function conflictRow(
+  { dep, range, pin, flags, names }: WorkspaceInspection["conflicts"][number],
+  applications: Application[],
+  starterCount: number,
+) {
+  const allApps = applications.length > 1 && applications.every((app) => names.includes(app.name));
+  const affected = allApps
+    ? [
+        applications.length === 2 ? "Both apps" : `All ${applications.length} apps`,
+        ...names.filter((name) => !applications.some((app) => app.name === name)),
+      ]
+    : names;
+  const scope = details(
+    affected.join(", "),
+    flags.length === starterCount
+      ? "All starters"
+      : flags.length && "stack init " + flags.join(", "),
+  );
+  const found = range || "missing catalog entry";
+  const label = `${dep}  found ${found} · expected ${pin}`;
+  return label.length + 4 <= (process.stderr.columns || 80)
+    ? { label, detail: scope, error: true }
+    : { label: dep, detail: `Found ${found}\nExpected ${pin}\n${scope}`, error: true };
+}
+
+function printWorkspace(workspace: WorkspaceInspection) {
+  const { report, root, members, consumers, ports, conflicts, affected, problems } = workspace;
+  const { applications, packages, starterIssues, issues } = report;
+  const others = members.length - applications.length - packages.length;
+  const summary = details(
+    problems.size && count(problems.size, "workspace issue"),
+    conflicts.length && count(conflicts.length, "dependency conflict"),
+  );
+  intro("doctor --workspace");
+  doctorSection(`Bun workspace  ${color.dim(root)}`, [
+    {
+      error: !!issues.length,
+      label: summary || "All checks passed",
+      detail: details(
+        count(applications.length, "Stack app"),
+        count(packages.length, "shared package"),
+        others && count(others, "other member"),
+      ),
+    },
+  ]);
+  function memberRow(name: string, path: string, detail: string) {
+    const versions = conflicts.filter((conflict) => conflict.names.includes(name)).length;
+    const location = name === path ? "" : "  " + color.dim(path);
+    return {
+      label: details(color.bold(name) + location, versions && count(versions, "version conflict")),
+      error: affected.has(name) || !!versions,
+      detail,
+    };
+  }
+
+  doctorSection(
+    "Applications",
+    applications.length
+      ? applications.map((app) =>
+          memberRow(app.name, app.path, applicationDetail(app, ports.get(app.path) ?? [])),
+        )
+      : [
+          {
+            label: "No Stack applications detected",
+            present: false,
+            detail:
+              "Looking for members with @prinpo/stack and an app entry, stack.config.ts or stack dev script.",
+          },
+        ],
+  );
+  doctorSection(
+    "Shared packages",
+    packages.length
+      ? packages.map((name) => {
+          const member = members.find((pkg) => pkg.name === name)!;
+          const names = consumers.get(name);
+          return memberRow(
+            name,
+            relative(root, member.dir),
+            names ? `Used by ${names.join(", ")}` : "No Stack app depends on this package",
+          );
+        })
+      : [{ label: "No shared packages detected", present: false }],
+  );
+  printChecks(workspace);
+  if (problems.size)
+    doctorSection(
+      "Workspace issues",
+      [...problems.values()].map((problem) => ({ ...problem, error: true })),
+      "stderr",
+    );
+  if (conflicts.length) {
+    doctorSection(
+      "Dependency conflicts",
+      conflicts.map((conflict) =>
+        conflictRow(conflict, applications, Object.keys(starterIssues).length),
+      ),
+      "stderr",
+    );
+    console.error(
+      "\n  Check the Bun version, dependencies, catalog and overrides in package.json.",
+    );
+  }
 }
 
 export function workspaceDoctor(json: boolean) {
-  const workspace = workspaceRoot();
-  if (!workspace) throw new Error("Run stack doctor --workspace in a Bun workspace.");
-  const members = workspaceMembers(workspace);
-  const applications: {
-    name: string;
-    path: string;
-    portless?: string;
-    dependencyIssues: string[];
-    report?: Record<string, { enabled: boolean }>;
-  }[] = [];
-  const packages = new Set<string>();
-  const issues: string[] = [];
-  const policy = workspacePolicy(workspace);
-  const starterIssues = {
-    frontend: planStarter("frontend", policy).issues,
-    backend: planStarter("backend", policy).issues,
-    fullstack: planStarter("fullstack", policy).issues,
-  };
-  for (const issue of new Set(Object.values(starterIssues).flat())) {
-    const flags = Object.entries(starterIssues)
-      .filter(([, errors]) => errors.includes(issue))
-      .map(([kind]) => "--" + kind);
-    issues.push(`init ${flags.join(", ")}: ${issue}`);
-  }
-  const claims = new Map<string, string>();
-  const claim = (key: string, name: string) => {
-    const previous = claims.get(key);
-    if (previous && previous !== name) issues.push(`Duplicate ${key}: ${previous}, ${name}`);
-    claims.set(key, name);
-  };
-  for (const member of members) {
-    const { dir, name, manifest } = member;
-    const path = relative(workspace.root, dir);
-    claim("workspace package " + name, path);
-    const deps = requirements(manifest);
-    if (!deps["@prinpo/stack"]) continue;
-    const dependencyIssues = memberDependencyIssues(deps, policy);
-    for (const issue of dependencyIssues) issues.push(`${name}: ${issue}`);
-    const shared = dependenciesOf(member, members);
-    for (const dep of shared) packages.add(dep.name);
-    for (const pkg of [member, ...shared])
-      for (const [key, value] of Object.entries(requirements(pkg.manifest)))
-        if (value.startsWith("workspace:") && !members.some((m) => m.name === key))
-          issues.push(`${pkg.name}: missing workspace dependency ${key}`);
-    const dev = manifest.scripts?.dev ?? "";
-    if (
-      ![
-        "src/index.html",
-        "src/server/index.ts",
-        "src/server/worker.ts",
-        "stack.config.ts",
-        "index.html",
-      ].some((file) => existsSync(join(dir, file))) &&
-      !/\bstack dev\b/.test(dev)
-    ) {
-      packages.add(name);
-      continue;
-    }
-    const result = Bun.spawnSync(
-      [process.execPath, "--no-env-file", join(import.meta.dir, "main.ts"), "doctor", "--json"],
-      { cwd: dir },
-    );
-    let report;
-    try {
-      if (result.stdout.length)
-        report = JSON.parse(result.stdout.toString().trim().split("\n").at(-1)!);
-    } catch {
-      issues.push(`${name}: could not read doctor output in ${path}`);
-    }
-    if (!result.success)
-      issues.push(
-        `${name}: ${result.stderr.toString().trim() || "application checks failed (run stack doctor in " + path + ")"}`,
-      );
-    try {
-      if ((Bun.TOML.parse(textFile(join(dir, "bunfig.toml"))) as { env?: boolean }).env !== false)
-        issues.push(`${name}: set env = false in bunfig.toml`);
-    } catch {
-      issues.push(`${name}: invalid bunfig.toml`);
-    }
-    const portless = dev.match(/\bportless\s+(?:--name\s+)?([\w.-]+)/)?.[1];
-    if (portless) claim("Portless name " + portless.toLowerCase(), name);
-    else if (/\bstack dev\b/.test(dev)) {
-      if (report?.frontend?.enabled) {
-        const vite = textFile(join(dir, "vite.config.ts"));
-        claim(
-          "port " + (vite.match(/server\s*:\s*\{[^}]*?\bport\s*:\s*(\d+)/)?.[1] ?? "5173"),
-          name + " frontend",
-        );
-      }
-      if (report?.backend?.enabled) {
-        const env = [".env", ".env.local", ".env.development", ".env.development.local"]
-          .map((file) => textFile(join(dir, "env/server", file)))
-          .join("\n");
-        claim(
-          "port " +
-            (dev.match(/\bPORT=(\d+)/)?.[1] ??
-              [...env.matchAll(/^PORT=(\d+)\s*$/gm)].at(-1)?.[1] ??
-              "3000"),
-          name + " backend",
-        );
-      }
-    }
-    applications.push({ name, path, portless, dependencyIssues, report });
-  }
-  const libraries = [...packages]
-    .filter((name) => !applications.some((app) => app.name === name))
-    .sort();
-  if (json)
-    console.log(
-      JSON.stringify({
-        applications,
-        packages: libraries,
-        starterIssues,
-        issues: [...new Set(issues)],
-      }),
-    );
-  else {
-    for (const { name, report, portless } of applications)
-      console.log(
-        name,
-        ["frontend", "backend", "worker"].filter((key) => report?.[key]?.enabled).join(" + "),
-        portless ?? "",
-      );
-    console.log("Shared packages:", libraries.join(", ") || "none");
-    for (const issue of new Set(issues)) console.error(issue);
-  }
-  if (issues.length) process.exitCode = 1;
+  const workspace = inspectWorkspace();
+  if (json) console.log(JSON.stringify(workspace.report));
+  else printWorkspace(workspace);
+  if (workspace.report.issues.length) process.exitCode = 1;
 }

@@ -8,11 +8,23 @@ import {
 } from "../workspace";
 import toolchain from "./toolchain.json";
 
-function bunVersionIssue(pkg: Manifest) {
+export interface DependencyIssue {
+  dep: string;
+  pin: string;
+  range?: string;
+  message: string;
+}
+
+function bunVersionIssue(pkg: Manifest): DependencyIssue | undefined {
   const manager = pkg.devEngines?.packageManager;
   const bun = manager?.version ?? pkg.packageManager?.match(/^bun@([^+]+)/)?.[1];
   if (bun && (!manager?.name || manager.name === "bun") && Bun.semver.order(bun, toolchain.bun) < 0)
-    return `Workspace Bun ${bun} is older than ${toolchain.bun}.`;
+    return {
+      dep: "Bun",
+      pin: ">=" + toolchain.bun,
+      range: bun,
+      message: `Workspace Bun ${bun} is older than ${toolchain.bun}.`,
+    };
 }
 
 function acceptsPin(key: string, pin: string, range: string) {
@@ -49,26 +61,31 @@ function starterPins(kind: AppKind) {
   return { dependencies: runtime, devDependencies: tools };
 }
 
+function versionIssue(dep: string, pin: string, range?: string): DependencyIssue {
+  const message = range
+    ? `Incompatible workspace version for ${dep}: ${range}. Stack expects ${pin}.`
+    : `Missing workspace catalog entry for ${dep}.`;
+  return { dep, pin, range, message };
+}
+
 /** A new starter adopts the default catalog, even when no existing member uses it. */
 export function planStarter(kind: AppKind, policy?: Policy) {
   const pins = starterPins(kind);
   if (!policy) return { pins, issues: [] };
-  const issues = new Set<string>();
-  if (policy.bunIssue) issues.add(policy.bunIssue);
+  const issues: DependencyIssue[] = [];
+  if (policy.bunIssue) issues.push(policy.bunIssue);
   for (const entries of [pins.dependencies, pins.devDependencies]) {
     for (const [key, pin] of Object.entries(entries)) {
       const catalog = policy.catalog[key];
       const override = policy.overrides?.[key];
-      if (override === "catalog:" && !catalog)
-        issues.add(`Missing workspace catalog entry for ${key}.`);
-      for (const range of [catalog, override === "catalog:" ? catalog : override]) {
-        if (range && !acceptsPin(key, pin, range))
-          issues.add(`Incompatible workspace version for ${key}: ${range}. Stack expects ${pin}.`);
+      if (override === "catalog:" && !catalog) issues.push(versionIssue(key, pin));
+      for (const range of new Set([catalog, override === "catalog:" ? catalog : override])) {
+        if (range && !acceptsPin(key, pin, range)) issues.push(versionIssue(key, pin, range));
       }
       if (catalog) entries[key] = "catalog:";
     }
   }
-  return { pins, issues: [...issues] };
+  return { pins, issues };
 }
 
 // The full-stack starter contains every supported tool and peer. Existing
@@ -76,7 +93,7 @@ export function planStarter(kind: AppKind, policy?: Policy) {
 const testedPins = requirements(starterPins("fullstack"));
 
 export function memberDependencyIssues(deps: Record<string, string>, policy: Policy) {
-  const issues: string[] = [];
+  const issues = [];
   for (const [dep, pin] of Object.entries(testedPins)) {
     if (!deps[dep]) continue;
     const declared = policy.overrides?.[dep] ?? deps[dep];
@@ -87,9 +104,7 @@ export function memberDependencyIssues(deps: Record<string, string>, policy: Pol
         !range.startsWith("workspace:") &&
         !acceptsPin(dep, pin, range))
     )
-      issues.push(
-        `expected ${dep} compatible with ${pin}, found ${range ?? "missing catalog entry"}`,
-      );
+      issues.push(versionIssue(dep, pin, range));
   }
   return issues;
 }
@@ -98,6 +113,6 @@ export function projectDependencies(name: string, kind: AppKind, workspace?: Wor
   if (workspace && workspaceMembers(workspace).some((pkg) => pkg.name === name))
     throw new Error(`Workspace package already exists: ${name}`);
   const { pins, issues } = planStarter(kind, workspace && workspacePolicy(workspace));
-  if (issues.length) throw new Error(issues[0]);
+  if (issues.length) throw new Error(issues[0].message);
   return pins;
 }

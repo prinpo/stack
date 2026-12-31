@@ -27,6 +27,25 @@ export function intro(command?: string, profile?: string) {
   process.stderr.write(`${stderrColor.dim(title)}\n`);
 }
 
+export function doctorSection(
+  title: string,
+  rows: { label: string; present?: boolean; detail?: string; error?: boolean }[],
+  stream: "stdout" | "stderr" = "stdout",
+) {
+  const style = stream === "stderr" ? stderrColor : color;
+  const print = stream === "stderr" ? console.error : console.log;
+  print(`\n${style.bold(title)}`);
+  for (const row of rows) {
+    const mark = row.error
+      ? style.red("!")
+      : row.present === false
+        ? style.dim("○")
+        : style.green("✓");
+    print(`  ${mark} ${row.label}`);
+    if (row.detail) print(style.dim(`    ${row.detail.replaceAll("\n", "\n    ")}`));
+  }
+}
+
 function processPrefix(area: Area, stderr = false) {
   const { style } = areaPresentation(area, stderr);
   return style.bold(`[${area}] `.padEnd(11));
