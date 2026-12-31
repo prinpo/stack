@@ -1,7 +1,5 @@
 # Keep HTML and generated environment modules under src
 
-Require the browser entry at `src/index.html` and generated Varlock modules inside `src/env-gen/` so application source and generated accessors are easy for humans and agents to find. Keep native tool configuration, environment schemas, and Drizzle migrations at the project root. This narrows ADR 0002’s flexible application layout and updates ADR 0010’s frontend convention; Stack does not enforce the example’s server architecture.
+Use `src/` as Vite's root so browser source and generated accessors stay together. Require `src/index.html` and literal Varlock generation paths inside `src/env-gen/`. Reject invalid paths before resolving values or writing files.
 
-Use `src/` as Vite’s root while retaining application-root config discovery, schema loading, router paths, cache paths, and `dist/client` output. Reject nonliteral generation paths and destinations outside `src/env-gen/` before value resolution or file generation. The example groups server route apps, plugins, validation schemas, and database modules in separate directories, leaving only composition and startup files directly under `src/server/`.
-
-Existing apps must move the HTML entry, update script/public asset paths, and change generation annotations and imports before regenerating environment modules. Built production artifacts keep their existing layout and remain startable without source entries.
+Keep configuration, schemas, migrations, route and cache paths relative to the application root. Browser output stays in `dist/client`. [Browser imports](0032-enforce-browser-import-boundaries-in-vite.md) have additional restrictions.
