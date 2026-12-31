@@ -4,6 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { expect, test } from "vite-plus/test";
 
 import { createTestDirectory } from "./test-utils/directory";
+import { freePort } from "./test-utils/port";
 
 const schema = "# @defaultSensitive=true\n# @redact=false @preventLeaks=false\n# ---\n";
 
@@ -241,7 +242,7 @@ try {
 test("missing HTML head fails startup before opening a listener", async () => {
   const result = await runtime(
     {
-      "env/server/.env": "NODE_ENV=production\n",
+      "env/server/.env": `NODE_ENV=production\nPORT=${await freePort()}\n`,
       "dist/client/index.html": "<html><body>Application</body></html>",
       "app.ts":
         'import { Elysia } from "@prinpo/stack/server"; export const app = new Elysia(); app.listen = () => { throw new Error("LISTENER_STARTED"); };',

@@ -1,7 +1,9 @@
 import { spawnSync } from "node:child_process";
 import { expect, test } from "vite-plus/test";
 
-test("standard startup rejects missing production delivery before opening a listener", () => {
+import { freePort } from "./test-utils/port";
+
+test("standard startup rejects missing production delivery before opening a listener", async () => {
   const result = spawnSync(
     "bun",
     [
@@ -19,7 +21,12 @@ await startServer(async()=>({app}),{env:{client:false}});
     {
       encoding: "utf8",
       timeout: 5000,
-      env: { ...process.env, NODE_ENV: "production", VARLOCK_TELEMETRY_DISABLED: "1" },
+      env: {
+        ...process.env,
+        NODE_ENV: "production",
+        PORT: String(await freePort()),
+        VARLOCK_TELEMETRY_DISABLED: "1",
+      },
     },
   );
   expect(result.status, result.stdout + result.stderr).toBe(1);

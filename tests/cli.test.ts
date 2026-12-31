@@ -20,6 +20,7 @@ import { afterEach, expect, test } from "vite-plus/test";
 
 import { dependencies, devDependencies, version } from "../package.json";
 import { createTestDirectory } from "./test-utils/directory";
+import { freePort, listenOnTestPort } from "./test-utils/port";
 
 const cli = resolve("src/cli/main.ts");
 const directories: string[] = [];
@@ -468,19 +469,6 @@ test("a failed rebuild invalidates the previous manifest and cannot start partia
   expect(result.status).not.toBe(0);
   expect(result.stderr).toContain("Run stack build");
 });
-
-async function listenOnTestPort(server: ReturnType<typeof createServer>) {
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  const address = server.address();
-  if (!address || typeof address === "string") throw new Error("No fixture port");
-  return address.port;
-}
-
-async function freePort() {
-  await using server = createServer();
-  return await listenOnTestPort(server);
-}
 
 function launch(cwd: string, args: string[], env: NodeJS.ProcessEnv, entry = cli) {
   const child = spawn("bun", ["--no-env-file", entry, ...args], {
@@ -1593,7 +1581,12 @@ test("standalone keeps managed migrations, auth, a worker and application tools 
   const target = await mkdtemp(join(tmpdir(), "stack-migrations-"));
   directories.push(target);
   await cp(join(cwd, "dist/standalone"), target, { recursive: true, verbatimSymlinks: true });
-  const result = run(target, ["start"], {}, join(target, "node_modules/.bin/stack"));
+  const result = run(
+    target,
+    ["start"],
+    { PORT: String(await freePort()) },
+    join(target, "node_modules/.bin/stack"),
+  );
   expect(result.status, result.stderr).toBe(0);
   expect(result.stdout).toContain("migration verified");
   const worker = run(target, ["worker"], {}, join(target, "node_modules/.bin/stack"));

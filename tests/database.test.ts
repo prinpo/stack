@@ -1,12 +1,12 @@
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { cp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, expect, test } from "vite-plus/test";
 
 import { createTestDirectory } from "./test-utils/directory";
+import { freePort } from "./test-utils/port";
 
 const cli = resolve("src/cli/main.ts");
 const directories: string[] = [];
@@ -131,16 +131,6 @@ test("native generation needs no dynamic credentials and explicit migrations sel
   expect(probe.status, probe.stderr).toBe(0);
   expect(JSON.parse(probe.stdout)).toEqual([{ name: "messages" }]);
 });
-
-async function freePort() {
-  const server = createServer();
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  const address = server.address();
-  if (!address || typeof address === "string") throw new Error("No fixture port");
-  await new Promise<void>((done) => server.close(() => done()));
-  return address.port;
-}
 
 function launch(cwd: string, args: string[], overrides: NodeJS.ProcessEnv, direct = false) {
   const child = spawn("bun", ["--no-env-file", ...(direct ? args : [cli, ...args])], {
@@ -433,7 +423,7 @@ test("failed production SQL prevents app import and does not hide missing built 
   const pendingSql =
     originalSql + "\n--> statement-breakpoint\nINSERT INTO messages (id, text) VALUES (1, 'once');";
   await writeFile(sqlPath, pendingSql + "\n--> statement-breakpoint\nINVALID SQL;");
-  const failed = run(cwd, ["start"]);
+  const failed = run(cwd, ["start"], { PORT: String(await freePort()) });
   expect(failed.status, failed.stdout + failed.stderr).not.toBe(0);
   await expect(readFile(join(cwd, "app-imported"))).rejects.toThrow();
   await writeFile(sqlPath, pendingSql);
@@ -507,7 +497,10 @@ ${config}`,
     });
     expect(run(cwd, ["db", "generate"]).status).toBe(0);
     if (command === "start") expect(run(cwd, ["build"]).status).toBe(0);
-    const started = launch(cwd, [command], { BLOCK_MIGRATION: "1" });
+    const started = launch(cwd, [command], {
+      BLOCK_MIGRATION: "1",
+      PORT: String(await freePort()),
+    });
     await expect
       .poll(
         async () => {
