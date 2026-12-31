@@ -1,0 +1,76 @@
+import { defineCommand, showUsage } from "citty";
+import { existsSync } from "node:fs";
+
+import { profileArgs, takeOptions } from "./options";
+import { intro } from "./output";
+
+const dashboard = defineCommand({
+  meta: {
+    name: "dashboard",
+    description: "Inspect registered queues and workers on a private loopback dashboard",
+  },
+  args: {
+    ...profileArgs,
+    registry: {
+      type: "string",
+      description:
+        "Module exporting jobs (defaults to src/server/jobs.ts or src/server/jobs/index.ts)",
+    },
+    port: { type: "string", description: "Local listener port (default assigned automatically)" },
+    remote: {
+      type: "boolean",
+      description:
+        "Allow remote Redis, a non-development profile or STACK_JOBS_DASHBOARD_REDIS_URL",
+    },
+    payloads: {
+      type: "boolean",
+      description: "Expose sensitive job inputs, outputs, options, errors and logs to this session",
+    },
+  },
+  async run({ rawArgs }) {
+    if (rawArgs.includes("--help") || rawArgs.includes("-h")) {
+      await showUsage(dashboard, { meta: { name: "stack jobs" } });
+      return;
+    }
+    const { values, rest } = takeOptions(
+      rawArgs,
+      ["registry", "port", "env"],
+      ["remote", "payloads"],
+    );
+    if (rest.length)
+      throw new Error(
+        "Unexpected dashboard arguments. See stack jobs dashboard --help. Never pass credentials on the command line.",
+      );
+    const port = String(values.port ?? "0");
+    if (!/^\d+$/.test(port) || Number(port) > 65535)
+      throw new Error("--port must be an integer from 0 to 65535.");
+    const profile = String(values.env ?? process.env.APP_ENV ?? "development");
+    if (!/^[\w.-]+$/.test(profile)) throw new Error("Invalid --env profile name.");
+    if (!values.remote && profile !== "development")
+      throw new Error("Use --remote to inspect a non-development profile.");
+    if (!existsSync(new URL("./jobs-dashboard/server.ts", import.meta.url)))
+      throw new Error("Run the dashboard from the source app with the installed Stack package.");
+    intro("Jobs dashboard", profile);
+    const { startDashboard } = await import("./jobs-dashboard/server");
+    await startDashboard({
+      profile,
+      port: Number(port),
+      path: String(
+        values.registry ??
+          (existsSync("src/server/jobs.ts") ? "src/server/jobs.ts" : "src/server/jobs/index.ts"),
+      ),
+      remote: !!values.remote,
+      payloads: !!values.payloads,
+    });
+  },
+});
+
+const jobs = defineCommand({
+  meta: { name: "jobs", description: "Observe background jobs and workers" },
+  subCommands: { dashboard },
+  async run({ rawArgs }) {
+    if (!rawArgs.length || rawArgs[0] === "--help" || rawArgs[0] === "-h")
+      await showUsage(jobs, { meta: { name: "stack" } });
+  },
+});
+export default jobs;

@@ -91,6 +91,7 @@ A **Block** is a composable Stack capability, usable independently wherever its 
 | Development `APP_ORIGIN`, scoped `devEnv.compose` and `devEnv.scripts`                                                                          | [Environment](env.md), [Development](development.md)              |
 | Native router devtools                                                                                                                          | [Frontend](frontend.md)                                           |
 | Environment build replacement and development/runtime HTML configuration                                                                        | [Environment](env.md)                                             |
+| Read-only local jobs dashboard, worker connections, retained job details and optional remote Redis                                              | [Jobs dashboard](jobs-dashboard.md)                               |
 | Local built application and worker with optional `docker-compose.preview.yml` dependencies                                                      | [CLI preview](cli.md#local-build-preview)                         |
 | One development session for frontend, backend and worker, watch/restart behavior, optional `docker-compose.dev.yml`, readiness and cleanup      | [Development](development.md)                                     |
 | Explicit server-to-browser logs and auth development delivery                                                                                   | [Logging](logger.md), [Authentication](auth.md)                   |
@@ -103,6 +104,7 @@ All command workflows, machine output, flags, help, exit statuses, and diagnosti
 | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Application | `init` with frontend, backend, full-stack and Portless options, `dev`, `build`, `preview`, `start`, `worker`, `worker --check` and profile selection |
 | Deployment  | `build --standalone` and `build --standalone-full`                                                                                                   |
+| Jobs        | `jobs dashboard`                                                                                                                                     |
 | Diagnostics | `doctor`, `doctor --workspace`, `doctor --json`, `logs`, log selectors/filters, `--json`, `--follow`, `--dir`                                        |
 | Environment | `env load`, `env codegen`, `env run`                                                                                                                 |
 | Database    | `db generate`, `migrate`, `push`, `pull`, `studio`, `check`, `up`, `export`                                                                          |

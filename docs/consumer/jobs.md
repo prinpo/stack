@@ -83,7 +83,7 @@ Keep the import of `./jobs` inside the loader so `startJobsWorker` can validate 
 | Local build | Run `stack build`, then `stack preview`. Preview starts dependencies from `docker-compose.preview.yml` when present and runs the built app and worker locally.                            |
 | Production  | Supervise `stack start` for HTTP and `stack worker` for each worker replica. A worker-only build needs just `stack worker`. Apply database migrations before starting production workers. |
 
-`stack worker --check` opens a fresh worker runtime with the selected deployment configuration, initializes Redis and handlers, then closes its resources before fetching jobs. Use it as a deployment preflight. Monitor running consumers and queue progress separately. See [CLI commands and profiles](cli.md#lifecycle-and-profiles).
+`stack worker --check` opens a fresh worker runtime with the selected deployment configuration, initializes Redis and handlers, then closes its resources before fetching jobs. Use it as a deployment preflight. Run `bunx --no-install stack jobs dashboard` from the source app to [monitor queues, workers and job progress](jobs-dashboard.md). See [CLI commands and profiles](cli.md#lifecycle-and-profiles).
 
 ## Shared setup and startup
 
@@ -325,4 +325,6 @@ Jobs can use ordinary application services and injected database clients. Put re
 
 The full-stack saveMessage job injects Drizzle, keys results by operationId, upserts a durable job_results row and returns the committed result. Its database row survives BullMQ retention/removal. Include business writes and a processed-operation record in one native database transaction when they must commit together. For reliable database-to-Redis dispatch, use an application transactional outbox: commit the business mutation and outbox row together, enqueue committed rows with a stable jobId, then mark publication after acknowledgement. Retried delivery still requires an application conflict/idempotency policy; Redis is not enlisted in the SQL transaction.
 
-QueueDash stays an optional development Compose tool. Applications choose their own production dashboard or omit one.
+## Monitor queues and workers
+
+Run `bunx --no-install stack jobs dashboard` alongside development to open Stack’s [read-only dashboard](jobs-dashboard.md). It discovers queues and definitions from the same registry, displays worker connections and retained jobs, and hides inputs, results, errors and logs by default. For authorized production inspection, keep the UI on your workstation and follow the [remote Redis setup](jobs-dashboard.md#connect-to-a-remote-deployment). The full-stack example also has a separate opt-in QueueDash Compose profile for submitting demo jobs.

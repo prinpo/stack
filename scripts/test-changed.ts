@@ -9,12 +9,13 @@ const cliTests = [
   "cli-compose",
   "cli-init",
   "database",
+  "jobs-dashboard",
   "jobs-lifecycle",
   "jobs-workers",
 ];
 const envTests = ["env-build", "env-files", "env-runtime", "env-server", "env-vite"];
 const viteTests = ["browser-log-dev", "env-vite", "import-protection", "vite", "vite-cleanup"];
-const jobsTests = ["jobs", "jobs-lifecycle", "jobs-regressions", "jobs-workers"];
+const jobsTests = ["jobs", "jobs-dashboard", "jobs-lifecycle", "jobs-regressions", "jobs-workers"];
 
 // These tests read inputs at runtime or start another process. Match specific inputs first.
 const runtimeInputs: [RegExp, string[]][] = [

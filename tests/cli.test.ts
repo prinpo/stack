@@ -1163,6 +1163,7 @@ test("standalone build runs after relocation with workspace dependencies and no 
   for (const path of [
     "src",
     "dist/server/src/unused.ts",
+    "node_modules/@prinpo/stack/src/cli/jobs-dashboard",
     "node_modules/@prinpo/stack/node_modules/@tanstack/router-plugin",
     "node_modules/@prinpo/stack/node_modules/drizzle-kit",
     "node_modules/@prinpo/stack/node_modules/bullmq",

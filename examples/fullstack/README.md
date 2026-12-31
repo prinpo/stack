@@ -116,7 +116,15 @@ curl http://localhost:5173/api/jobs/format \
 
 It returns `{"text":"HELLO JOBS","length":10}`. POST the same body to `/api/jobs/format/queued` to receive a job ID, then GET `/api/jobs/format/<id>` to inspect validated input, progress, state, and result. The backend uses typed `jobs.utilities.run.formatMessage`, `add.formatMessage`, and `inspect.formatMessage` through the route context.
 
-QueueDash runs at <http://127.0.0.1:3001> during development using the stock Docker image. `QUEUES_CONFIG_JSON` enables background queue discovery under `stack-example:development`; keep its prefix in sync with `setupPlugin`. Queues appear after the backend registers them, including on a fresh Redis volume. To submit a job in QueueDash, use the job name `formatMessage` and data such as `{"text":"hello jobs"}`. The backend must be running to process jobs. Jobs stored under BullMQ's default `bull` prefix remain in Redis but are outside this namespace.
+### Inspect jobs with Stack
+
+While `bun run stack dev` is running, open a second terminal and run `bun run stack jobs dashboard`. Open the private link and select **utilities**. Paste the queued job ID into the search field and choose **Open ID** to see its attempts, timing and retained `formatting` updates. The dedicated worker processes the job independently of the HTTP producer. The dashboard can inspect retained jobs whenever Redis is reachable.
+
+To inspect the stored text and result using disposable demo data, restart the dashboard with `bun run stack jobs dashboard --payloads`. See [Jobs dashboard](../../docs/consumer/jobs-dashboard.md) for visibility, retention limits and optional remote access.
+
+### Optional submission demo
+
+For a separate writable QueueDash demo, start the development session with `COMPOSE_PROFILES=queuedash bun run stack dev`. Open <http://127.0.0.1:3001> and submit `formatMessage` to `utilities` with data such as `{"text":"hello jobs"}`. This bypasses producer validation. The worker validates the job before execution. Keep the Compose discovery prefix in `QUEUES_CONFIG_JSON` aligned with `stack-example:development` in the jobs registry. Use only disposable development data.
 
 The example selects a five-second development drain period through `JOBS_SHUTDOWN_TIMEOUT_MS`; production inherits Stack's thirty-second default unless overridden. See [background jobs](../../docs/consumer/jobs.md) for serialization, shutdown, standalone usage, and deferred capabilities.
 

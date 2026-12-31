@@ -56,6 +56,7 @@ function copy(source: string, target: string, local = false, runtimePackage?: st
   const roots = local ? localFiles(source) : undefined;
   const filter = (file: string) => {
     const name = basename(file);
+    if (file === join(import.meta.dir, "jobs-dashboard")) return false;
     if (lstatSync(file).isSymbolicLink()) return false;
     if (
       name === "node_modules" ||
