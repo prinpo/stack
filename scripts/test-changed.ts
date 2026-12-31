@@ -19,6 +19,12 @@ const jobsTests = ["jobs", "jobs-dashboard", "jobs-lifecycle", "jobs-regressions
 
 // These tests read inputs at runtime or start another process. Match specific inputs first.
 const runtimeInputs: [RegExp, string[]][] = [
+  [/^tests\/fixtures\/packed-mail\.ts$/, ["package-release"]],
+  [/^tests\/test-utils\/smtp\.ts$/, ["email-smtp", "package-release"]],
+  [
+    /^src\/cli\/(?:jobs-dashboard\/|jobs\.ts$|standalone(?:-imports)?\.ts$)/,
+    [...cliTests, "package-release"],
+  ],
   [/^src\/cli\/compose\.ts$/, ["cli-compose"]],
   [/^src\/cli\/docker\.ts$/, ["cli-compose"]],
   [/^src\/cli\/init(?:\.ts$|\/)/, ["cli-init", "package-release"]],
