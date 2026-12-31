@@ -1,5 +1,3 @@
 # Initialize projects with a TanStack Router frontend
 
-Stack uses file-based routing for new frontends, so `stack init` creates a runnable frontend with a browser entry, a root route, and a sample home route. The Vite preset generates the route tree and shares the route map with the code splitter.
-
-This revises the source scope of [ADR 0022](0022-initialize-empty-projects-with-local-tooling.md). The initializer continues to install the version-matched local toolchain and configure Git and editors. Applications add backend and worker entry points when needed.
+For frontend projects, `stack init` creates a runnable browser entry, root route and sample home route. The Vite preset shares a file-based route map between generation and code splitting. This extends [initializer tooling](0022-initialize-empty-projects-with-local-tooling.md). [Workspace support](0030-keep-workspace-applications-independent.md) adds backend and full-stack choices.
