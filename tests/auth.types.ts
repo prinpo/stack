@@ -1,3 +1,5 @@
+import { expectTypeOf } from "vite-plus/test";
+
 import { type DevAuthIdentities, betterAuth, createAuthHelpers } from "../src/auth";
 import { organization } from "../src/auth/organization";
 import { Elysia } from "../src/server";
@@ -14,7 +16,7 @@ const auth = betterAuth({
   ],
 });
 // The wrapped native organization plugin retains optional upstream capabilities.
-void auth.api.createTeam;
+expectTypeOf(auth.api.createTeam).toBeFunction();
 const helpers = createAuthHelpers(auth);
 new Elysia().use(helpers.elysia()).get(
   "/typed",
@@ -26,19 +28,16 @@ new Elysia().use(helpers.elysia()).get(
   },
   { auth: true },
 );
-async function typedOrganization(request: Request) {
+export async function typedOrganization(request: Request) {
   const org = await helpers.getOrganizationBySlug(request, "example");
   if (org) {
     const billing: string = org.billingId;
-    // @ts-expect-error Organization custom fields keep their native inferred type.
-    const invalid: number = org.billingId;
-    void invalid;
+    expectTypeOf(org.billingId).toEqualTypeOf<string>();
     return billing;
   }
 }
-void typedOrganization;
 
-const identities = {
+export const identities = {
   seeded: { userId: "seeded-id" },
   async fresh(test) {
     const user = await test.saveUser(test.createUser());
@@ -47,4 +46,3 @@ const identities = {
   // @ts-expect-error A role alone can't identify a user.
   invalid: { role: "admin" },
 } satisfies DevAuthIdentities;
-void identities;

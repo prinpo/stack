@@ -24,8 +24,8 @@ Start with this root `package.json` or merge the relevant settings into the exis
   "catalog": {
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001",
-    "vite-plus": "1.8.0"
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.5000",
+    "vite-plus": "1.12.0"
   },
   "overrides": { "vite": "catalog:" }
 }

@@ -1,13 +1,13 @@
 import type { ReactNode } from "react";
 
 import { createBrowserHistory, useRouter } from "@tanstack/react-router";
-import { determineLocale } from "generaltranslation";
+import { GTIntl } from "generaltranslation";
+import { initializeGT, useLocaleDirection } from "gt-react";
 import {
   GTProvider,
-  initializeGTSPA,
+  initializeGTDictionary,
   useTranslations as useGTTranslations,
-  useLocaleDirection,
-} from "gt-react";
+} from "gt-react/compat";
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import type { I18nConfig } from "./config";
@@ -71,15 +71,14 @@ export function createI18nClient<const Source extends Dictionary>({
   type History = ReturnType<typeof createBrowserHistory>;
   let routing: ReturnType<typeof createLocaleRouter> | undefined;
   let activeLocale: string | undefined;
-  let initialization: Promise<void> | undefined;
+  const intl = new GTIntl(config);
 
   function preferredLocale() {
     if (typeof window === "undefined") return config.defaultLocale;
     const saved = loadPreference();
     const preferences = window.navigator.languages ?? [window.navigator.language];
     return (
-      determineLocale([...(saved ? [saved] : []), ...preferences], config.locales) ??
-      config.defaultLocale
+      intl.determineLocale([...(saved ? [saved] : []), ...preferences]) ?? config.defaultLocale
     );
   }
 
@@ -124,14 +123,11 @@ export function createI18nClient<const Source extends Dictionary>({
   async function load(locale: string): Promise<Selection> {
     if (initializedClient && initializedClient !== client)
       throw new Error("Configure one i18n client per browser application");
-    initializedClient = client;
-    initialization ??= initializeGTSPA({
-      ...config,
-      locale,
-      dictionary: source,
-      cacheUrl: null,
-      runtimeUrl: null,
-    });
+    if (!initializedClient) {
+      initializeGT({ ...config, cacheUrl: null, runtimeUrl: null });
+      initializeGTDictionary({ dictionary: source, cacheExpiryTime: null });
+      initializedClient = client;
+    }
     let catalog = catalogs.get(locale);
     if (!catalog) {
       const fileLocale = fileLocales.get(locale) ?? locale;
@@ -140,7 +136,6 @@ export function createI18nClient<const Source extends Dictionary>({
           locale === config.defaultLocale ? source : loadDictionary(locale, fileLocale),
         ),
         Promise.resolve().then(() => loadTranslations?.(locale, fileLocale) ?? {}),
-        initialization,
       ]).then(([dictionary, translations]) => ({ locale, dictionary, translations }));
       catalogs.set(locale, catalog);
       void catalog.catch(() => catalogs.delete(locale));

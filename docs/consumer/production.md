@@ -62,14 +62,14 @@ For local packages, include assets under `src`, `lib`, `dist`, `assets` or `publ
 
 ### Example deployment sizes
 
-These Linux x64 measurements use Bun 1.4.5 and `stack build --standalone`. Both totals count the complete deployment in decimal MB. The baseline at `feced1c` already excluded Stack’s build tools. The current build traces runtime dependencies. The client column is part of the current total, and reductions use unrounded bytes.
+The current Linux x64 measurements use Bun 1.5.0 and `stack build --standalone`. Both totals count the complete deployment in decimal MB. The baseline at `feced1c` already excluded Stack’s build tools. The current build traces runtime dependencies. The client column is part of the current total, and reductions compare against the published baseline sizes.
 
 | App              | Baseline MB | Current MB | Reduction | Client MB |
 | ---------------- | ----------: | ---------: | --------: | --------: |
-| Gallery          |      118.99 |      16.56 |     86.1% |      0.30 |
-| API              |      118.70 |      10.79 |     90.9% |         — |
-| Shop with worker |      119.00 |      19.41 |     83.7% |      0.30 |
-| Fullstack        |      218.44 |      57.72 |     73.6% |      0.63 |
+| Gallery          |      118.99 |      17.64 |     85.2% |      0.29 |
+| API              |      118.70 |      11.88 |     90.0% |         — |
+| Shop with worker |      119.00 |      20.51 |     82.8% |      0.29 |
+| Fullstack        |      218.44 |      63.54 |     70.9% |      0.59 |
 
 The first three apps use an installed tarball from the [monorepo example](https://github.com/prinpo/stack/tree/main/examples/monorepo). The [fullstack example](https://github.com/prinpo/stack/tree/main/examples/fullstack) uses the source link with managed SQLite migrations, Auth, OpenAPI, translations and a jobs worker. Its current build also includes shared form validation and SMTP delivery through Nodemailer. None of the other three deployments includes Nodemailer. The [jobs dashboard](jobs-dashboard.md) runs from the source app and its assets stay out of all four deployments.
 

@@ -12,8 +12,6 @@ export function frontendArguments(operation: "dev" | "build") {
     tool("vite-plus", "vp"),
     operation,
     resolve("src"),
-    "--configLoader",
-    "runner",
     ...(config ? ["--config", resolve(config)] : []),
   ];
 }
@@ -34,8 +32,6 @@ export async function frontendOrigin(env: NodeJS.ProcessEnv) {
     args.at(-1),
     process.cwd(),
     "silent",
-    undefined,
-    "runner",
   );
   const server = result?.config.server;
   if (server?.origin) return server.origin;

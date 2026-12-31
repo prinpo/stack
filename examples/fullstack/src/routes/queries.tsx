@@ -1,14 +1,10 @@
 import { createFileRoute } from "@prinpo/stack/react";
 
 import { queryClient } from "../client";
-import { eden } from "../client";
-import { Queries, greetingInput } from "../features/queries/view";
+import { greetingOptions } from "../features/queries/greeting";
+import { Queries } from "../features/queries/view";
 
 export const Route = createFileRoute("/queries")({
-  loader: () =>
-    queryClient.query({
-      ...eden.hello.get.queryOptions(greetingInput),
-      staleTime: "static",
-    }),
+  loader: () => queryClient.query(greetingOptions),
   component: Queries,
 });

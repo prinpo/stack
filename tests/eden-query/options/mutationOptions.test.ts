@@ -306,15 +306,7 @@ describe("edenMutationOptions error type inference", () => {
       mutate: async (input) => ({ id: "1", ...input }),
       opts: {
         onError: (error) => {
-          // Type assertion - error should have status and value
-          type ErrorType = typeof error;
-          type HasStatus = "status" extends keyof ErrorType ? true : false;
-          type HasValue = "value" extends keyof ErrorType ? true : false;
-
-          const _hasStatus: HasStatus = true;
-          const _hasValue: HasValue = true;
-          void _hasStatus;
-          void _hasValue;
+          assertType<Equals<typeof error, EdenError>>();
 
           // Access error properties
           console.log(error.status, error.value);
@@ -336,17 +328,9 @@ describe("edenMutationOptions error type inference", () => {
       mutate: async (input) => ({ id: "1", ...input }),
       opts: {
         onError: (error, variables, context) => {
-          // error.status exists
-          const _status: number = error.status;
-          void _status;
-
-          // error.value exists and contains the actual error data
-          const _value: { message: string; errors: string[] } = error.value;
-          void _value;
-
-          // These are also available
-          void variables;
-          void context;
+          assertType<Equals<typeof error, EdenError>>();
+          assertType<Equals<typeof variables, TestInput>>();
+          assertType<Equals<typeof context, unknown>>();
         },
       },
     });

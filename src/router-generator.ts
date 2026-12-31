@@ -29,6 +29,54 @@ function routerImports(source: string, from: string, to: string) {
 }
 
 /** Keep the native generator, adapting its public filesystem seam for Stack imports. */
+export function createRouteGenerator(root: string, options: Partial<Config> = {}) {
+  return new Generator({
+    root,
+    config: getConfig(
+      {
+        ...options,
+        target: "react",
+        tmpDir: options.tmpDir ?? resolve(root, ".tanstack/tmp"),
+      },
+      root,
+    ),
+    fs: {
+      async stat(path) {
+        const stat = await fs.stat(path, { bigint: true });
+        return {
+          mtimeMs: stat.mtimeMs,
+          mode: Number(stat.mode),
+          uid: Number(stat.uid),
+          gid: Number(stat.gid),
+        };
+      },
+      rename: fs.rename,
+      chmod: fs.chmod,
+      chown: fs.chown,
+      async readFile(path) {
+        try {
+          const handle = await fs.open(path);
+          try {
+            return {
+              stat: await handle.stat({ bigint: true }),
+              fileContent: routerImports(await handle.readFile("utf8"), publicModule, nativeModule),
+            };
+          } finally {
+            await handle.close();
+          }
+        } catch (error) {
+          if (error instanceof Error && "code" in error && error.code === "ENOENT")
+            return "file-not-existing";
+          throw error;
+        }
+      },
+      async writeFile(path, content) {
+        await fs.writeFile(path, routerImports(content, nativeModule, publicModule));
+      },
+    },
+  });
+}
+
 export function routerGenerator(options: Partial<Config>, context: RouterPluginContext): Plugin {
   let generator: Generator;
   let routesDirectory: string;
@@ -41,55 +89,7 @@ export function routerGenerator(options: Partial<Config>, context: RouterPluginC
     name: "prinpo:routes",
     enforce: "pre",
     async configResolved(config) {
-      generator = new Generator({
-        root: config.root,
-        config: getConfig(
-          {
-            ...options,
-            target: "react",
-            tmpDir: options.tmpDir ?? resolve(config.root, ".tanstack/tmp"),
-          },
-          config.root,
-        ),
-        fs: {
-          async stat(path) {
-            const stat = await fs.stat(path, { bigint: true });
-            return {
-              mtimeMs: stat.mtimeMs,
-              mode: Number(stat.mode),
-              uid: Number(stat.uid),
-              gid: Number(stat.gid),
-            };
-          },
-          rename: fs.rename,
-          chmod: fs.chmod,
-          chown: fs.chown,
-          async readFile(path) {
-            try {
-              const handle = await fs.open(path);
-              try {
-                return {
-                  stat: await handle.stat({ bigint: true }),
-                  fileContent: routerImports(
-                    await handle.readFile("utf8"),
-                    publicModule,
-                    nativeModule,
-                  ),
-                };
-              } finally {
-                await handle.close();
-              }
-            } catch (error) {
-              if (error instanceof Error && "code" in error && error.code === "ENOENT")
-                return "file-not-existing";
-              throw error;
-            }
-          },
-          async writeFile(path, content) {
-            await fs.writeFile(path, routerImports(content, nativeModule, publicModule));
-          },
-        },
-      });
+      generator = createRouteGenerator(config.root, options);
       routesDirectory = resolve(config.root, generator.config.routesDirectory);
       await generate();
     },

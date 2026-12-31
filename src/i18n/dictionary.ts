@@ -14,7 +14,7 @@ export type MessageKey<Source> = {
 }[keyof Source & string];
 
 export type TranslationOptions = Parameters<
-  Awaited<ReturnType<typeof import("gt-node").getTranslations>>
+  Awaited<ReturnType<typeof import("gt-node/compat").getTranslations>>
 >[1];
 
 export type Translate<Source> = (id: MessageKey<Source>, options?: TranslationOptions) => string;

@@ -1,18 +1,18 @@
-import { z } from "zod";
+import { z } from "zod/mini";
 
 const structuredApiError = z.object({
   status: z.number(),
   value: z.object({
     status: z.number(),
     message: z.string(),
-    data: z
-      .looseObject({
-        code: z.string().optional(),
-        why: z.string().optional(),
-        fix: z.string().optional(),
-        link: z.string().optional(),
-      })
-      .optional(),
+    data: z.optional(
+      z.looseObject({
+        code: z.optional(z.string()),
+        why: z.optional(z.string()),
+        fix: z.optional(z.string()),
+        link: z.optional(z.string()),
+      }),
+    ),
   }),
 });
 

@@ -53,7 +53,7 @@ export function loggerContractTypes() {
       expectTypeOf(error.value.data.one).toEqualTypeOf<1>();
     }
   }
-  void checkDataUnion;
+  expectTypeOf(checkDataUnion).toBeFunction();
   type Payload = Extract<Treaty.Error<(typeof api)["optional-payload"]["get"]>, { status: 409 }>;
   expectTypeOf<Payload["value"]["data"]["orderId"]>().toEqualTypeOf<string | undefined>();
   type Override = Extract<Treaty.Error<(typeof api)["optional-override"]["get"]>, { status: 409 }>;
@@ -71,7 +71,7 @@ export function loggerContractTypes() {
       expectTypeOf(error.value.message).toEqualTypeOf<"No application code">();
     }
   }
-  void checkVariants;
+  expectTypeOf(checkVariants).toBeFunction();
   new MutationCache({
     onError(error) {
       if (isStructuredApiError(error)) {
@@ -87,8 +87,7 @@ export function loggerContractTypes() {
         expectTypeOf(error.value.message).toEqualTypeOf<"Already confirmed">();
         expectTypeOf(error.value.data.code).toEqualTypeOf<"CONFIRMED">();
         expectTypeOf(error.value.data.orderId).toEqualTypeOf<"order-123">();
-        // @ts-expect-error Server diagnostics are not part of the public error contract.
-        void error.value.internal;
+        expectTypeOf(error.value).not.toHaveProperty("internal");
       }
     },
   });

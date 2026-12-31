@@ -15,7 +15,7 @@ import { renderHook, waitFor } from "@testing-library/react";
 import { describe, expect, test } from "vite-plus/test";
 
 import { createEdenTanStackQuery } from "../../../src/eden-query/index";
-import { type Equals, assertType } from "../test-utils/type-assert";
+import { type Equals, type IsNever, assertType } from "../test-utils/type-assert";
 
 // ============================================================================
 // Test App Setup
@@ -280,22 +280,9 @@ describe("useMutation integration", () => {
 
           if (mutation.error) {
             type ErrorType = typeof mutation.error;
-            type HasStatus = "status" extends keyof ErrorType ? true : false;
-            type HasValue = "value" extends keyof ErrorType ? true : false;
-
-            const _hasStatus: HasStatus = true;
-            const _hasValue: HasValue = true;
-            void _hasStatus;
-            void _hasValue;
-
-            type ValueType = ErrorType["value"];
-
-            type IsNotNever = [ValueType] extends [never] ? false : true;
-            const _isNotNever: IsNotNever = true;
-            void _isNotNever;
-
-            const _value: unknown = mutation.error.value;
-            void _value;
+            assertType<"status" extends keyof ErrorType ? true : false>();
+            assertType<"value" extends keyof ErrorType ? true : false>();
+            assertType<Equals<IsNever<ErrorType["value"]>, false>>();
           }
 
           return mutation;

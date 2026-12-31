@@ -12,7 +12,7 @@ import { closeViteServer } from "./test-utils/vite-server";
 
 const cleanup: Array<() => Promise<unknown>> = [];
 
-test("Bun's config runner loads Stack's server environment defaults", () => {
+test("Vite's default config loader tracks the linked preset and helpers under Bun", () => {
   const result = spawnSync(
     "bun",
     [
@@ -21,15 +21,17 @@ test("Bun's config runner loads Stack's server environment defaults", () => {
       `import { loadConfigFromFile } from "vite";
 const loaded = await loadConfigFromFile(
   { command: "serve", mode: "development" },
-  "vite.config.ts", undefined, "silent", undefined, "runner",
+  "vite.config.ts", undefined, "silent",
 );
 if (!loaded) throw new Error("Example config was not loaded");
-console.log("config loaded");`,
+console.log(JSON.stringify(loaded.dependencies));`,
     ],
     { cwd: join(process.cwd(), "examples/fullstack"), encoding: "utf8", timeout: 15_000 },
   );
   expect(result.status, result.stderr).toBe(0);
-  expect(result.stdout).toContain("config loaded");
+  const dependencies = JSON.parse(result.stdout) as string[];
+  expect(dependencies).toContain(join(process.cwd(), "src/vite.ts"));
+  expect(dependencies).toContain(join(process.cwd(), "src/env/server.ts"));
 });
 
 afterEach(async () => {

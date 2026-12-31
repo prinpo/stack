@@ -9,6 +9,7 @@ import type { EdenQueryKey } from "../../../src/eden-query/keys/types";
 
 import { edenInfiniteQueryOptions } from "../../../src/eden-query/options/infiniteQueryOptions";
 import { createTestQueryClient } from "../test-utils/index";
+import { type Equals, assertType } from "../test-utils/type-assert";
 
 // ============================================================================
 // Type Tests - Compile-time verification
@@ -54,9 +55,7 @@ describe("edenInfiniteQueryOptions type inference", () => {
       }),
       opts: {
         getNextPageParam: (lastPage) => {
-          // Type assertion - lastPage should be TestOutput
-          const _typeCheck: TestOutput = lastPage;
-          void _typeCheck;
+          assertType<Equals<typeof lastPage, TestOutput>>();
           return lastPage.nextCursor ?? undefined;
         },
       },
@@ -80,9 +79,7 @@ describe("edenInfiniteQueryOptions type inference", () => {
       opts: {
         getNextPageParam: (page) => page.nextCursor ?? undefined,
         getPreviousPageParam: (firstPage) => {
-          // Type assertion - firstPage should be OutputWithPrev
-          const _typeCheck: OutputWithPrev = firstPage;
-          void _typeCheck;
+          assertType<Equals<typeof firstPage, OutputWithPrev>>();
           return firstPage.previousCursor ?? undefined;
         },
       },
@@ -100,8 +97,7 @@ describe("edenInfiniteQueryOptions type inference", () => {
         // Input should include cursor from pageParam
         type InputType = typeof _input;
         type HasCursor = "cursor" extends keyof InputType ? true : false;
-        const _hasCursor: HasCursor = true;
-        void _hasCursor;
+        assertType<HasCursor>();
 
         return { items: [], nextCursor: null };
       },
@@ -530,15 +526,7 @@ describe("edenInfiniteQueryOptions error type inference", () => {
       opts: {
         getNextPageParam: () => undefined,
         throwOnError: (error) => {
-          // Type assertion - error should have status and value
-          type ErrorType = typeof error;
-          type HasStatus = "status" extends keyof ErrorType ? true : false;
-          type HasValue = "value" extends keyof ErrorType ? true : false;
-
-          const _hasStatus: HasStatus = true;
-          const _hasValue: HasValue = true;
-          void _hasStatus;
-          void _hasValue;
+          assertType<Equals<typeof error, EdenError>>();
 
           return error.status >= 500;
         },
