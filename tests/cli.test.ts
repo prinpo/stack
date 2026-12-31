@@ -8,6 +8,7 @@ import {
   mkdtemp,
   readFile,
   readdir,
+  rename,
   rm,
   symlink,
   writeFile,
@@ -1141,7 +1142,8 @@ test("standalone build runs after relocation with workspace dependencies and no 
     "apps/api/src/unused.ts": "throw new Error()",
     "packages/lib/package.json":
       '{"name":"lib","exports":"./runtime/index.ts","peerDependencies":{"helper":"*"}}',
-    "packages/lib/runtime/index.ts": 'export {value} from "helper"',
+    "packages/lib/runtime/index.ts":
+      'import {sql} from "@prinpo/stack/database"; if (!sql) throw new Error(); export {value} from "helper"',
     "packages/lib/runtime/.env.local": "SECRET=private",
     "packages/helper/package.json": '{"name":"helper","main":"./index.ts"}',
     "packages/helper/index.ts": 'export const value="relocated"',
@@ -1163,6 +1165,9 @@ test("standalone build runs after relocation with workspace dependencies and no 
     "dist/server/src/unused.ts",
     "node_modules/@prinpo/stack/node_modules/@tanstack/router-plugin",
     "node_modules/@prinpo/stack/node_modules/drizzle-kit",
+    "node_modules/@prinpo/stack/node_modules/bullmq",
+    "node_modules/@prinpo/stack/node_modules/better-auth",
+    "node_modules/@prinpo/stack/node_modules/@tanstack/react-router",
   ]) {
     await expect(lstat(join(target, path))).rejects.toMatchObject({ code: "ENOENT" });
   }
@@ -1175,7 +1180,130 @@ test("standalone build runs after relocation with workspace dependencies and no 
   expect(result.stdout).toContain("relocated production https://relocated.example");
 }, 60000);
 
-test("standalone keeps managed migrations and tools declared by the application", async () => {
+test("standalone traces production imports after build scripts and measures the copied files once", async () => {
+  const cwd = await project({
+    "package.json": JSON.stringify({
+      dependencies: { "@prinpo/stack": version, zod: dependencies.zod },
+      scripts: {
+        assets: "cp -r assets dist/server/ && cp assets/plugin.ts dist/server/src/server/plugin.ts",
+      },
+    }),
+    "stack.config.ts": 'export default { scripts: { build: { post: "assets" } } };',
+    "assets/data.txt": "x".repeat(20000),
+    "assets/plugin.ts": 'export { eq } from "@prinpo/stack/database";',
+    "src/server/plugin.ts": "export const eq = null",
+    "src/server/index.ts": `if (process.env.NODE_ENV === "production") {
+      const { Elysia } = await import("@prinpo/stack/server");
+      const { eq } = await import("./plugin");
+      console.log(new Elysia().routes.length, typeof eq);
+    }`,
+  });
+  const result = run(cwd, ["build", "--standalone"]);
+  expect(result.status, result.stderr).toBe(0);
+  const target = await mkdtemp(join(tmpdir(), "stack-assets-"));
+  directories.push(target);
+  await cp(join(cwd, "dist/standalone"), target, { recursive: true, verbatimSymlinks: true });
+  let bytes = 0;
+  for (const file of new Bun.Glob("**/*").scanSync({
+    cwd: target,
+    dot: true,
+    onlyFiles: true,
+    followSymlinks: false,
+  }))
+    bytes += Bun.file(join(target, file)).size;
+  expect(result.stdout).toContain(`(${bytes} bytes)`);
+  expect(bytes).toBeLessThan(24_000_000);
+  expect(result.stdout).toMatch(/Backend\s+20\.\d+ kB/);
+  // A package shared with the application keeps even its source and types.
+  await lstat(join(target, "node_modules/zod/src/index.ts"));
+  const launched = run(target, ["start"], {}, join(target, "node_modules/.bin/stack"));
+  expect(launched.status, launched.stderr).toBe(0);
+  expect(launched.stdout).toContain("0 function");
+}, 60000);
+
+test.each(["computed", "script", "explicit", "hooks", "alias"])(
+  "standalone retains indirect Stack imports with %s loading",
+  async (mode) => {
+    const cwd = await mkdtemp(join(tmpdir(), "stack-indirect-build-"));
+    directories.push(cwd);
+    await mkdir(join(cwd, "node_modules/@prinpo"), { recursive: true });
+    await symlink(resolve("."), join(cwd, "node_modules/@prinpo/stack"));
+    if (mode === "alias") await symlink("@prinpo/stack", join(cwd, "node_modules/alias"));
+    const check = `bun -e 'import { eq } from "@prinpo/stack/database"; console.log(typeof eq)'`;
+    await writeFiles(cwd, {
+      "package.json": JSON.stringify({
+        dependencies: {
+          "@prinpo/stack": version,
+          ...(mode === "alias" && { alias: "npm:@prinpo/stack@" + version }),
+        },
+        scripts: {
+          check,
+          ...(mode === "hooks" && {
+            prestart: check,
+            poststart: check,
+            preworker: check,
+            postworker: check,
+          }),
+        },
+      }),
+      "stack.config.ts":
+        mode === "script"
+          ? 'export default { scripts: { start: { pre: "check" } } }'
+          : "export default {}",
+      "src/server/index.ts":
+        mode === "computed"
+          ? "const {eq}=await import(process.env.CLI_BLOCK!); console.log(typeof eq)"
+          : mode === "alias"
+            ? 'import {eq} from "alias/database"; console.log(typeof eq)'
+            : 'console.log("launched")',
+      "src/server/worker.ts": 'console.log("launched")',
+    });
+    const result = run(cwd, ["build", mode === "explicit" ? "--standalone-full" : "--standalone"]);
+    expect(result.status, result.stderr).toBe(0);
+    const target = await mkdtemp(join(tmpdir(), "stack-indirect-"));
+    directories.push(target);
+    await rename(join(cwd, "dist/standalone"), target);
+    for (const command of mode === "hooks"
+      ? ["start", "worker"]
+      : [mode === "explicit" ? "check" : "start"]) {
+      const launched = spawnSync("bun", ["run", command], {
+        cwd: target,
+        encoding: "utf8",
+        env: cliEnvironment({ CLI_BLOCK: "@prinpo/stack/database" }),
+      });
+      expect(launched.status, launched.stderr).toBe(0);
+      expect(launched.stdout).toContain(
+        mode === "hooks" ? "function\nlaunched\nfunction" : "function",
+      );
+    }
+    await lstat(join(target, "node_modules/@prinpo/stack/node_modules/zod/src/index.ts"));
+    if (mode === "computed")
+      expect(result.stderr).toContain("keeping all Stack runtime dependencies");
+  },
+  60000,
+);
+
+test("standalone traces import assignments and query-suffixed dynamic imports", async () => {
+  const cwd = await project({
+    "package.json": JSON.stringify({ dependencies: { "@prinpo/stack": version } }),
+    "src/server/index.ts": `import db = require("@prinpo/stack/database");
+      const { Elysia } = await import("@prinpo/stack/server?instance");
+      console.log(typeof db.eq, typeof Elysia);`,
+  });
+  const result = run(cwd, ["build", "--standalone"]);
+  expect(result.status, result.stderr).toBe(0);
+  const target = await mkdtemp(join(tmpdir(), "stack-imports-"));
+  directories.push(target);
+  await cp(join(cwd, "dist/standalone"), target, { recursive: true, verbatimSymlinks: true });
+  await expect(
+    lstat(join(target, "node_modules/@prinpo/stack/node_modules/bullmq")),
+  ).rejects.toMatchObject({ code: "ENOENT" });
+  const launched = run(target, ["start"], {}, join(target, "node_modules/.bin/stack"));
+  expect(launched.status, launched.stderr).toBe(0);
+  expect(launched.stdout).toContain("function function");
+}, 60000);
+
+test("standalone keeps managed migrations, auth, a worker and application tools within budget", async () => {
   const cwd = await project({
     "package.json": JSON.stringify({
       dependencies: { "@prinpo/stack": version, "@babel/parser": dependencies["@babel/parser"] },
@@ -1183,7 +1311,13 @@ test("standalone keeps managed migrations and tools declared by the application"
     "drizzle.config.ts": `import { defineConfig } from "@prinpo/stack/database";
       export default defineConfig({ dialect: "sqlite", dbCredentials: { url: "sqlite://app.sqlite" } });`,
     "migrations/20261105000000_initial/migration.sql": "CREATE TABLE messages (id INTEGER);",
+    "src/server/worker.ts":
+      'import { startJobsWorker } from "@prinpo/stack/jobs"; console.log(typeof startJobsWorker);',
+    "src/index.html": "<html><head></head><body>built</body></html>",
     "src/server/index.ts": `import { startServer } from "@prinpo/stack/server";
+      import { betterAuth } from "@prinpo/stack/auth";
+      import { openapi } from "@prinpo/stack/openapi";
+      if (!betterAuth || !openapi()) throw new Error("Missing runtime exports");
       import { Database } from "bun:sqlite";
       import { parse } from "@babel/parser";
       await startServer(async () => {
@@ -1195,12 +1329,19 @@ test("standalone keeps managed migrations and tools declared by the application"
   });
   const build = run(cwd, ["build", "--standalone"]);
   expect(build.status, build.stderr).toBe(0);
+  expect(build.stdout).toMatch(/Database\s+.*dist\/database/);
+  expect(Number(/Standalone\s+.*?\((\d+) bytes\)/.exec(build.stdout)?.[1])).toBeLessThan(
+    55_000_000,
+  );
   const target = await mkdtemp(join(tmpdir(), "stack-migrations-"));
   directories.push(target);
   await cp(join(cwd, "dist/standalone"), target, { recursive: true, verbatimSymlinks: true });
   const result = run(target, ["start"], {}, join(target, "node_modules/.bin/stack"));
   expect(result.status, result.stderr).toBe(0);
   expect(result.stdout).toContain("migration verified");
+  const worker = run(target, ["worker"], {}, join(target, "node_modules/.bin/stack"));
+  expect(worker.status, worker.stderr).toBe(0);
+  expect(worker.stdout).toContain("function");
 }, 60000);
 
 test("workspace doctor reports conflicting listeners while skipping excluded apps and resolvers", async () => {

@@ -21,7 +21,7 @@ bunx --no-install stack build --env staging
 
 Build sets `NODE_ENV=production`, chooses `APP_ENV` from `--env`, inherited `APP_ENV`, or production, and validates static settings without resolving dynamic deployment credentials. Classify deployment-specific settings as dynamic; a static setting with a dynamic dependency fails validation. See [environment](env.md) for schema rules.
 
-Stack removes the previous manifest and its owned client, server, and database outputs. It builds browser code through the local Vite+ toolchain and uses Bun to validate server and worker entry points before packaging their modules. It writes `dist/manifest.json` after the build and any registered `post` script succeed. The summary reports Stack version, profile, uncompressed output bytes, and build times.
+Stack removes the previous manifest and its owned client, server, and database outputs. It builds browser code through the local Vite+ toolchain and uses Bun to validate server and worker entry points before packaging their modules. It writes `dist/manifest.json` after the build and any registered `post` script succeed. The summary measures the enabled client, server (including worker) and database directories after build scripts finish. `Total` sums those rows. `Standalone` reports the entire deployment separately, including the copied artifacts, manifest, schemas and installed runtime packages. Use that number for a deployment budget and the frontend row for browser assets. Counts are uncompressed regular-file bytes, excluding directories and symlinks. Filesystem allocation, archive sizes and network transfer will differ.
 
 | Artifact             | Purpose                                                                                                    |
 | -------------------- | ---------------------------------------------------------------------------------------------------------- |
@@ -46,9 +46,32 @@ Copy the entire `dist/standalone/` directory, preserving relative symlinks, to a
 
 The directory contains the manifest, applicable build outputs, installed production dependencies, workspace package code, and conventional client/server `.env.schema` files. Stack skips dotenv value files. Supply deployment values separately. Keep secrets out of schemas, source, public assets and package scripts. Ship additional provider files, custom schema locations or startup tools outside the packaged trees separately. The next build clears the old standalone directory.
 
-Stack omits its own build and development tools and includes Drizzle Kit when it packages managed migrations. Application dependencies are preserved even when loaded indirectly. Put packages used only to build browser assets in `devDependencies` to keep them out of the runtime unless another production dependency needs them.
+Stack keeps the application's production dependency graph, even for packages loaded indirectly. This includes React and React DOM when declared as production dependencies. Put browser-only dependencies in `devDependencies` if no runtime code needs them.
+
+For Stack itself, the default build traces the installed entry points used by the shipped server, worker, compiled database config and linked packages. Literal imports such as `await import("@prinpo/stack/jobs")` work without bundling application code. Stack omits unused Blocks’ dependencies, development tools and redundant files such as source maps and declarations in its own pinned packages. Managed migrations keep the native Drizzle Kit executable and its entry points. Declare Kit directly if the app also needs Kit’s programmatic APIs. OpenAPI’s ordinary `openapi()` plugin can run without shipping a compiler. Keep TypeScript and any sources or tools you use for runtime declaration generation available separately.
+
+Stack conservatively keeps its full runtime for computed package imports, CommonJS loaders, package import maps, aliases of the same Stack installation and startup scripts. That includes registered `start.pre` or `worker.pre` scripts and Bun’s `prestart`, `poststart`, `preworker` and `postworker` hooks. For custom loaders, separately supplied plugins or scripts run outside these commands, request that behavior explicitly.
+
+```sh
+bunx --no-install stack build --standalone-full
+```
+
+Both modes omit Stack's development tools and skip Kit without managed migrations unless another production dependency requires them. The full option changes Stack dependency selection only. It cannot discover extra application files or install missing dependencies.
 
 For local packages, include assets under `src`, `lib`, `dist`, `assets` or `public`, or list their top-level directory in the package's `files`. Stack also follows the top-level directories named by `exports`, `main` and `module`. It skips source symlinks and reconstructs dependency links inside the artifact. Verify startup outside the repository to catch undeclared dependencies or missing runtime files.
+
+### Example deployment sizes
+
+On Linux x64 with Bun 1.4.5, the same example builds measured as follows in decimal MB. The baseline at `feced1c` already omitted Stack’s build tools. The first three apps use an installed tarball from the [monorepo example](https://github.com/prinpo/stack/tree/main/examples/monorepo). The [fullstack example](https://github.com/prinpo/stack/tree/main/examples/fullstack) uses the source link with managed SQLite migrations, auth, OpenAPI, translations and a jobs worker.
+
+| App              | Baseline standalone | Optimized standalone | Client included |
+| ---------------- | ------------------: | -------------------: | --------------: |
+| Gallery          |              119.00 |                16.46 |            0.30 |
+| API              |              118.70 |                10.68 |               — |
+| Shop with worker |              119.00 |                19.31 |            0.30 |
+| Fullstack        |              218.44 |                56.08 |            0.62 |
+
+For example, the baseline gallery carried the TypeScript compiler and Drizzle ORM through unused integrations. In the fullstack build, the pinned Kit package alone went from 99.68 MB to 7.09 MB by keeping the migration executable and package entry points. Your packages, platform, scripts and migration history affect the result.
 
 ## Startup and reusable artifacts
 

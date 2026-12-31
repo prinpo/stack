@@ -18,6 +18,8 @@ Update `@prinpo/stack` to `0.1.5` in the app's dependencies or workspace catalog
 
 Server builds now copy only the local files Bun loads from HTTP and worker entries. If your app reads templates, files or modules by path, [package those files explicitly](production.md#build-contract). Standalone builds also drop the root `src` symlink. Update paths relative to the working directory to use `dist/server/src` for packaged modules and `dist/client` for public assets. Test the standalone directory outside your checkout.
 
+Standalone builds now select Stack dependencies from deployed imports. Declare your own runtime packages in `dependencies`. If you supply plugins or separate runtime scripts after building, use [`stack build --standalone-full`](production.md#standalone-directory). Check the new `Standalone` row for deployment size.
+
 ## Remove the migration hook
 
 If a `stack.config.ts` entry exists solely to run `stack db migrate`, remove that registration. For example, remove the following registration if it is your only lifecycle script.

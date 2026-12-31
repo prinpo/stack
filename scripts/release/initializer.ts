@@ -146,7 +146,16 @@ console.log(server.url.origin);
     await writeFile(bunfig, (await readFile(bunfig, "utf8")).replace('"hoisted"', '"isolated"'));
     await rm(join(app, "node_modules"), { recursive: true });
     command(["bun", "install"], app, installEnv);
-    command(["bun", "run", "build"], app, installEnv);
+    // Bound actual deployment bytes for installed starters, including peers.
+    function standalone(directory: string, budgetMB: number) {
+      const summary = command(["bun", "run", "build", "--standalone"], directory, installEnv);
+      const bytes = Number(/Standalone\s+.*?\((\d+) bytes\)/.exec(summary)?.[1]);
+      if (!(bytes > 0 && bytes < budgetMB * 1_000_000))
+        throw new Error(
+          `Standalone budget exceeded or missing for ${directory} (${budgetMB} MB)\n${summary}`,
+        );
+    }
+    standalone(app, 20);
     await access(join(app, "dist/client/index.html"));
     command([cli, "init", "no-editors"], root, installEnv);
     const plain = await readdir(join(root, "no-editors"));
@@ -255,7 +264,7 @@ console.log(server.url.origin);
       member,
       runtimeEnv,
     );
-    command(["bun", "run", "build", "--standalone"], member, installEnv);
+    standalone(member, 24);
     const deployed = join(root, "deployed");
     await rename(join(member, "dist/standalone"), deployed);
     command(
@@ -282,7 +291,7 @@ console.log(server.url.origin);
       throw new Error("Initializer did not inherit workspace conventions");
     command([cli, "init", "apps/api", "--backend", "--portless"], workspace, installEnv);
     const api = join(workspace, "apps/api");
-    command(["bun", "run", "build"], api, installEnv);
+    standalone(api, 15);
     await access(join(api, "dist/server/index.js"));
     if ((await readdir(join(api, "src"))).includes("index.html"))
       throw new Error("Unexpected frontend");
