@@ -11,8 +11,9 @@ import type {
   RunOptions,
 } from "./types";
 
+import { duration } from "../timeouts";
 import { type CancelWait, awaitCompletion } from "./completion";
-import { JobsTimeoutError, beforeDeadline, duration } from "./deadline";
+import { JobsTimeoutError, beforeDeadline } from "./deadline";
 import { configuredJobsShutdownTimeout, jobsCleanupTimeoutMs } from "./lifecycle";
 import { openQueue, processDefinedJob } from "./processor";
 import { type Dispatcher, registerRuntime, unregisterRuntime } from "./registry";
@@ -29,13 +30,15 @@ export function createJobs<const Q extends QueueDefinitions>(
 export function createWorkerRuntime<const Q extends QueueDefinitions>(
   options: CreateJobsOptions<Q>,
   mode: "worker" | "check" = "worker",
+  onFailure?: (error: Error) => void,
 ): JobsRuntime<Q> {
-  return createRuntime(options, mode);
+  return createRuntime(options, mode, onFailure);
 }
 
 function createRuntime<Q extends QueueDefinitions>(
   options: CreateJobsOptions<Q>,
   mode: "producer" | "worker" | "check",
+  onFailure?: (error: Error) => void,
 ): JobsRuntime<Q> {
   const names = new Set<string>();
   for (const [alias, definition] of Object.entries(options.queues)) {
@@ -89,7 +92,7 @@ function createRuntime<Q extends QueueDefinitions>(
   let starting: Promise<void> | undefined;
   let closing: Promise<void> | undefined;
   const report = (error: Error) => {
-    if (state !== "closing" && state !== "closed") (options.onError ?? console.error)(error);
+    if (state !== "closing" && state !== "closed") return (options.onError ?? console.error)(error);
   };
   const readyQueue = (alias: string) => {
     const queue = queues.get(alias);
@@ -404,6 +407,14 @@ function createRuntime<Q extends QueueDefinitions>(
           record("job.stalled", { id: jobId, name: "unknown", attemptsMade: 0 }),
         );
         worker.on("error", report);
+        worker.onRunExit = (cause) => {
+          if (state !== "ready") return;
+          const error = new Error(
+            `Jobs worker '${options.name ?? "default"}' stopped unexpectedly on queue '${alias}' (${definition.name})`,
+            { cause },
+          );
+          return (onFailure ?? report)(error);
+        };
         workers.push(worker);
         if (sandbox)
           preparations.push(async () => {
@@ -448,7 +459,7 @@ function createRuntime<Q extends QueueDefinitions>(
         console.log(
           `Jobs ready: ${mode === "producer" ? "producer only" : Object.keys(options.queues).join(", ")}`,
         );
-      if (mode === "worker") for (const worker of workers) void worker.run().catch(report);
+      if (mode === "worker") for (const worker of workers) void worker.run();
     })().catch(async (error) => {
       await close();
       throw error;

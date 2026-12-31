@@ -277,6 +277,49 @@ test("startServer finishes one asynchronous shutdown action when another signal 
   expect(started.output().match(/Stopping\.\.\./g)).toHaveLength(1);
 });
 
+test.each([
+  ["request", 143, "draining requests"],
+  ["cleanup", 143, "application cleanup"],
+  ["handle after cleanup failure", 1, "waiting for process exit"],
+] as const)("startServer bounds a hung HTTP %s without Jobs", async (phase, status, diagnostic) => {
+  const source = `
+    import {Elysia, startServer} from "@prinpo/stack/server";
+    const app = new Elysia().get("/hang", async () => {
+      console.log("admitted");
+      process.kill(process.pid, "SIGTERM");
+      if (${JSON.stringify(phase)} === "request") await Bun.sleep(10000);
+      return "done";
+    });
+    await startServer(async () => ({app}), {
+      env:{client:false}, shutdownTimeoutMs:100,
+      onStop: async (status, app) => {
+        console.log("cleanup",status);
+        await app.stop();
+        if (${JSON.stringify(phase)} === "cleanup") {
+          process.kill(process.pid, "SIGINT");
+          await new Promise(() => {});
+        }
+        setInterval(() => {}, 1000);
+        throw new Error("cleanup failed");
+      }
+    });
+    await fetch(new URL("/hang", app.server.url));
+  `;
+  const result = spawnSync("bun", ["--no-env-file", "--eval", source], {
+    env: environment({ PORT: String(await freePort()), NODE_ENV: "development" }),
+    encoding: "utf8",
+    timeout: 2500,
+    killSignal: "SIGKILL",
+  });
+  expect(result.stdout).toContain("admitted");
+  expect(result.status, result.stdout + result.stderr + result.error?.message).toBe(status);
+  expect(result.stderr.match(/Stopping\.\.\./g)).toHaveLength(1);
+  expect(result.stderr).toContain("HTTP shutdown timed out");
+  expect(result.stderr).toContain(diagnostic);
+  if (phase !== "request") expect(result.stdout).toContain("cleanup 143");
+  if (phase === "handle after cleanup failure") expect(result.stderr).toContain("cleanup failed");
+});
+
 test("a built backend migrates before app import without source files and preserves data on direct restart", async () => {
   const cwd = await project({
     ...server,
@@ -453,9 +496,11 @@ test.each(["dev", "start"])(
   async (command) => {
     const cwd = await project({
       ...server,
+      "src/server/index.ts": `import {startServer} from "@prinpo/stack/server";
+        await startServer(()=>import("./app"), {env:{client:false},shutdownTimeoutMs:50});`,
       "schema.ts": schema,
       "drizzle.config.ts": `import {writeFileSync} from "node:fs";
-if (process.env.BLOCK_MIGRATION) { writeFileSync("migration-pid", String(process.pid)); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60000); }
+if (process.env.BLOCK_MIGRATION) { process.on("SIGTERM",()=>{}); writeFileSync("migration-pid", String(process.pid)); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60000); }
 ${config}`,
       "env/server/.env.schema":
         "# @redact=false @preventLeaks=false\n# ---\n# @dynamic\nDATABASE_URL=sqlite://interrupted.sqlite\n",
@@ -478,7 +523,9 @@ ${config}`,
     const pid = Number(await readFile(join(cwd, "migration-pid"), "utf8"));
     const exit = once(started.child, "exit");
     started.child.kill("SIGTERM");
-    expect((await exit)[0]).not.toBe(0);
+    const [status] = await exit;
+    if (command === "start") expect(status, started.output()).toBe(143);
+    else expect(status).not.toBe(0);
     await expect
       .poll(() => {
         try {

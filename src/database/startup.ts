@@ -43,13 +43,15 @@ export async function migrateDevelopmentDatabase(
 }
 
 /** Startup gate shared by backend and frontend-only production serving. */
-export async function migrateProductionDatabase() {
+export async function migrateProductionDatabase(signal?: AbortSignal) {
   const built = process.env._STACK_DATABASE_BUILT === "1";
   const database = await productionDatabase(built);
   if (!database) return;
   if ("ready" in database && !database.ready) throw new Error(database.reason);
   const config = "config" in database ? resolve(database.config) : resolve(databaseConfig);
   if (!built) await validateSourceDatabaseConfig();
+  // A signal during configuration loading would otherwise miss Kit’s signal handlers.
+  signal?.throwIfAborted();
   console.error("Database: applying committed migrations");
   await runKit(["migrate", "--config", config]);
   console.error("Database: migrations complete");
