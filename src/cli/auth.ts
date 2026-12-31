@@ -4,10 +4,30 @@ import { fileURLToPath } from "node:url";
 
 import { devAuthFile, loginSocket } from "../auth/dev-socket";
 import { authConfig, authSchema } from "../auth/files";
+import { readStackConfig } from "../config/load";
+import { staticCheckEnv } from "../database/check";
+import { inspectDatabase } from "../database/files";
 import { serverEnvPaths } from "../env/paths";
 import { loadStaticEnv } from "../env/server";
 import { environment, profileArgs, takeOptions } from "./options";
 import { runBun } from "./tools";
+
+const generator = fileURLToPath(new URL("./auth-schema.ts", import.meta.url));
+
+export async function authFreshness(config: string, schema: string) {
+  try {
+    const env = await staticCheckEnv(environment());
+    const child = Bun.spawnSync(
+      [process.execPath, "--no-env-file", generator, "freshness", config, schema],
+      { env: { ...env, BETTER_AUTH_TELEMETRY: "0" }, stdin: "ignore", stderr: "ignore" },
+    );
+    const result = child.stdout.toString().trim().split("\n").at(-1);
+    if (child.success && (result === "current" || result === "stale")) return result;
+  } catch {
+    // Surface actionable guidance without forwarding configuration or generator output.
+  }
+  return "error";
+}
 
 function operation(name: "generate" | "check" | "info") {
   const command = defineCommand({
@@ -34,16 +54,26 @@ function operation(name: "generate" | "check" | "info") {
       const { values, rest } = takeOptions(rawArgs, ["env", "config", "output"], ["yes"]);
       if (rest.length) throw new Error(`Unexpected arguments: ${rest.join(" ")}`);
       const env = environment(typeof values.env === "string" ? values.env : undefined);
-      const graph = await loadStaticEnv(serverEnvPaths(), { values: env, profile: env.APP_ENV });
+      const database = inspectDatabase((await readStackConfig()).config.database);
+      const snapshot =
+        name === "check"
+          ? await staticCheckEnv(env)
+          : {
+              ...env,
+              __VARLOCK_ENV: JSON.stringify(
+                await loadStaticEnv(serverEnvPaths(), { values: env, profile: env.APP_ENV }),
+              ),
+            };
       await runBun(
         [
-          fileURLToPath(new URL("./auth-schema.ts", import.meta.url)),
+          generator,
           name,
           args.config ?? authConfig,
           args.output ?? authSchema,
           args.yes ? "yes" : "no",
+          database.ownership,
         ],
-        { ...env, __VARLOCK_ENV: JSON.stringify(graph), BETTER_AUTH_TELEMETRY: "0" },
+        { ...snapshot, BETTER_AUTH_TELEMETRY: "0" },
       );
     },
   });

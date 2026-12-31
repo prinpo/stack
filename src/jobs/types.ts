@@ -2,6 +2,7 @@ import type { StandardSchemaV1 } from "@standard-schema/spec";
 import type {
   ConnectionOptions,
   Job,
+  JobSchedulerTemplateOptions,
   JobsOptions,
   Queue,
   QueueEvents,
@@ -11,6 +12,7 @@ import type {
 } from "bullmq";
 import type { RequestLogger } from "evlog";
 
+import type { QueueHealth } from "./health";
 import type { JsonResult } from "./serialization";
 
 export type Phases = readonly [string, ...string[]];
@@ -86,12 +88,27 @@ export type AnyJob = {
   | { readonly handler: (...args: never[]) => unknown }
   | { load(resources: AsyncDisposableStack): Promise<(...args: never[]) => unknown> }
 );
+export type QueueSchedule<Jobs extends Record<string, AnyJob>> = {
+  [K in keyof Jobs & string]: {
+    job: K;
+    input: InputOf<Jobs[K]>;
+    options?: JobSchedulerTemplateOptions;
+  } & (
+    | { every: number; cron?: never; timezone?: never }
+    | { cron: string; timezone?: string; every?: never }
+  );
+}[keyof Jobs & string];
+
 export interface QueueDefinition<
   Name extends string = string,
   Jobs extends Record<string, AnyJob> = Record<string, AnyJob>,
 > {
   readonly name: Name;
   readonly jobs: Jobs;
+  /** Keys are stable, queue-local BullMQ Job Scheduler IDs. */
+  readonly schedules?: Readonly<Record<string, QueueSchedule<NoInfer<Jobs>>>>;
+  /** Only explicitly retired scheduler IDs are removed. */
+  readonly retireSchedules?: readonly string[];
   readonly worker?: WorkerSettings;
   /** URL of the queue module when using an additional process or thread sandbox. */
   readonly module?: string;
@@ -144,6 +161,7 @@ export type JobSnapshot<D extends AnyJob> =
     ));
 
 export type QueueClient<Q extends QueueDefinition> = {
+  health(options?: { timeoutMs?: number }): Promise<QueueHealth>;
   inspect: {
     [K in keyof NamedJobs<Q> & string]: (id: string) => Promise<JobSnapshot<NamedJobs<Q>[K]>>;
   };
@@ -196,7 +214,12 @@ export type CreateJobsOptions<Q extends QueueDefinitions> = JobsOptionsBase & {
   queues: Q;
 };
 
+export type JobsState = "idle" | "starting" | "ready" | "closing" | "closed";
+
 export interface JobsRuntime<Q extends QueueDefinitions> {
+  readonly state: JobsState;
+  /** Aborted at the start of shutdown. Active attempts have separate grace-period signals. */
+  readonly signal: AbortSignal;
   readonly name: string;
   readonly client: JobsClient<Q>;
   readonly shutdownTimeoutMs: number;

@@ -1,5 +1,6 @@
 import type { DevEnvironment, Plugin, Rolldown } from "vite";
 
+import { hash } from "node:crypto";
 import { existsSync, realpathSync } from "node:fs";
 import { createRequire, isBuiltin } from "node:module";
 import { dirname, extname, isAbsolute, relative, resolve } from "node:path";
@@ -24,12 +25,14 @@ function serverBlock(path: string) {
       return subpath === "server";
     case "logger":
       return subpath !== "client";
+    case "assets":
     case "browser-log":
     case "config":
     case "database":
     case "email":
     case "jobs":
     case "openapi":
+    case "readiness":
     case "server":
     case "vite":
       return true;
@@ -114,14 +117,35 @@ function localAsset(url: string, decode = true) {
   }
 }
 
+async function serverOnlyFilter(root: string, patterns: readonly string[]) {
+  if (!patterns.length) return;
+  const { createFilter, searchForWorkspaceRoot } = await import("vite");
+  const workspace = searchForWorkspaceRoot(root);
+  // Anchor leading globstars too, so parent directory names cannot match a rule.
+  const globs = patterns.map((pattern) => {
+    if (!pattern.trim() || pattern.startsWith("!"))
+      throw new Error("importProtection.serverOnly expects non-empty, positive file globs.");
+    return pattern.startsWith("**") ? "./" + pattern : pattern;
+  });
+  const appFiles = createFilter(globs, undefined, { resolve: root });
+  if (workspace === root) return appFiles;
+  const workspaceFiles = createFilter(globs, undefined, { resolve: workspace });
+  return (file: string) => appFiles(file) || workspaceFiles(file);
+}
+
 /** Let Vite resolve runtime edges after TS erasure and Router splitting. */
-export function importProtection(profile: () => string | undefined, serverEnv?: string): Plugin {
+export function importProtection(
+  profile: () => string | undefined,
+  serverEnv?: string,
+  serverOnly: readonly string[] = [],
+): Plugin {
   const parents = new Map<string, string>();
   let root: string;
   let privateEnv: Set<string>;
   let serverTree: string;
   let preserveSymlinks: boolean;
   let publicFiles: Promise<string[]> | undefined;
+  let protectedFile: ((file: string) => boolean) | undefined;
 
   // A preserved workspace symlink looks like an installed dependency.
   function dependency(id: string) {
@@ -156,6 +180,7 @@ export function importProtection(profile: () => string | undefined, serverEnv?: 
     if (
       /\/src\/server(?:$|\/|\.[cm]?[jt]sx?$)|\.server\.[^/.]+$/.test(path) ||
       file.startsWith(serverTree + "/") ||
+      protectedFile?.(file) ||
       privateConfig(file)
     )
       return true;
@@ -229,7 +254,10 @@ export function importProtection(profile: () => string | undefined, serverEnv?: 
   // Keep private modules external to prebundles, including workspace packages
   // reached through installed dependencies. Vite reports them at the import site.
   const optimizerPlugin: Rolldown.Plugin = {
-    name: "prinpo:protect-optimized-imports",
+    // Vite keys its prebundle cache on plugin names. A new rule must invalidate old bundles.
+    name:
+      "prinpo:protect-optimized-imports:" +
+      hash("sha256", JSON.stringify([serverEnv, serverOnly])).slice(0, 12),
     async resolveId(source, importer, options) {
       if (!importer || (source.startsWith(".") && dependency(importer))) return;
       const resolved = await this.resolve(source, importer, options);
@@ -254,8 +282,9 @@ export function importProtection(profile: () => string | undefined, serverEnv?: 
         },
       };
     },
-    configResolved(config) {
+    async configResolved(config) {
       root = dirname(config.root);
+      protectedFile = await serverOnlyFilter(root, serverOnly);
       privateEnv = new Set([resolve(root, "env/server")]);
       if (serverEnv) privateEnv.add(resolve(root, serverEnv));
       for (const path of privateEnv) privateEnv.add(physicalPath(path));

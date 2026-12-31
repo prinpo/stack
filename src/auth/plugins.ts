@@ -4,7 +4,7 @@ import { magicLink as nativeMagicLink } from "better-auth/plugins/magic-link";
 import { authDelivery } from "./delivery";
 
 export * from "better-auth/plugins";
-export { organization, sendInvitationEmail } from "./organization";
+export { type OrganizationOptions, organization, sendInvitationEmail } from "./organization";
 
 type OTPOptions = Parameters<typeof nativeEmailOTP>[0];
 type MagicOptions = Parameters<typeof nativeMagicLink>[0];

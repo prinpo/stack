@@ -3,11 +3,13 @@ import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { createServer as createHttpServer } from "node:http";
 import { join } from "node:path";
 import { createServer } from "vite";
-import { afterEach, expect, test } from "vite-plus/test";
+import { afterEach, expect, test, vi } from "vite-plus/test";
 
+import { portlessOrigin, sessionListeners } from "../src/cli/listeners";
 import { varlockVitePlugin } from "../src/env/vite";
 import { stack } from "../src/vite";
 import { createTestDirectory } from "./test-utils/directory";
+import { freePort } from "./test-utils/port";
 import { closeViteServer } from "./test-utils/vite-server";
 
 const cleanup: Array<() => Promise<unknown>> = [];
@@ -102,7 +104,15 @@ test.each([
   const server = await createServer({
     configFile: false,
     root: await application(),
-    plugins: [stack({ api: { target: `http://127.0.0.1:${address.port}`, prefix } })],
+    plugins: [
+      stack({
+        api: {
+          target: `http://127.0.0.1:${address.port}`,
+          prefix,
+          routes: ["/login", "/internal/*"],
+        },
+      }),
+    ],
     server: { host: "127.0.0.1", port: 0 },
   });
   cleanup.push(() => closeViteServer(server));
@@ -110,10 +120,110 @@ test.each([
   const origin = server.resolvedUrls?.local[0];
   if (!origin) throw new Error("Missing browser origin");
 
-  const response = await fetch(new URL(path, origin));
-  expect(await response.json()).toEqual({ path });
+  for (const url of [path, "/login?next=%2Fcart", "/internal/health"]) {
+    const response = await fetch(new URL(url, origin));
+    expect(await response.json()).toEqual({ path: url });
+  }
   const unrelated = await fetch(new URL(`${prefix?.replace(/\/+$/, "") ?? "/api"}ary`, origin));
   expect(unrelated.status).toBe(404);
+});
+
+test.each([
+  "",
+  "/",
+  "/*",
+  "login",
+  "//host/login",
+  "/login?x",
+  "/login#x",
+  "/a/../b",
+  "/a/*/b",
+  "/a**",
+])("invalid additional proxy path %j fails during configuration", (route) => {
+  expect(() => stack({ api: { routes: [route] } })).toThrow("api.routes");
+});
+
+test("additional routes follow each Portless session's private backend across restarts", async () => {
+  using ports = new DisposableStack();
+  async function session(name: string) {
+    const root = await application();
+    await writeFile(join(root, "src/index.html"), `<html><body>${name} SPA</body></html>`);
+    const env = {
+      PORTLESS_URL: `https://${name}.localhost`,
+      HOST: "127.0.0.1",
+      PORT: String(await freePort()),
+    };
+    const origin = portlessOrigin(env)!;
+    const { overrides } = await sessionListeners(
+      ports,
+      { frontend: true, backend: true, worker: false },
+      env,
+      true,
+      origin,
+    );
+    function start(revision: number) {
+      return Bun.serve({
+        hostname: overrides.HOST,
+        port: Number(overrides.PORT),
+        fetch(request) {
+          const { pathname, search } = new URL(request.url);
+          return Response.json({ name, revision, path: pathname + search });
+        },
+      });
+    }
+    let backend = start(1);
+    cleanup.push(() => backend.stop(true));
+    vi.stubEnv("PORTLESS_URL", origin.url);
+    vi.stubEnv("PORT", overrides.PORT);
+    vi.stubEnv("HOST", overrides.HOST);
+    try {
+      const server = await createServer({
+        configFile: false,
+        root,
+        plugins: [stack({ api: { routes: ["/login", "/auth.v1", "/internal/*"] } })],
+        server: { host: origin.host, port: Number(origin.port), strictPort: true },
+      });
+      cleanup.push(() => closeViteServer(server));
+      await server.listen();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    return {
+      get: (path: string) => fetch(`http://${origin.host}:${origin.port}${path}`),
+      async restart() {
+        await backend.stop(true);
+        backend = start(2);
+      },
+    };
+  }
+  const shop = await session("shop");
+  const admin = await session("admin");
+  for (const path of [
+    "/api?a=1",
+    "/login",
+    "/login?next=%2Fcart&x=3",
+    "/auth.v1",
+    "/internal",
+    "/internal/a/b?c=1",
+  ]) {
+    expect(await (await shop.get(path)).json()).toEqual({ name: "shop", revision: 1, path });
+  }
+  for (const path of [
+    "/logins",
+    "/login/next",
+    "/login/",
+    "/authXv1",
+    "/internals?x=1",
+    "/?next=/login",
+  ]) {
+    expect(await (await shop.get(path)).text()).toContain("shop SPA");
+  }
+  await shop.restart();
+  expect(await (await shop.get("/internal/check")).json()).toMatchObject({
+    name: "shop",
+    revision: 2,
+  });
+  expect(await (await admin.get("/login")).json()).toMatchObject({ name: "admin", revision: 1 });
 });
 
 test("file route generation preserves imports through Stack", async () => {
@@ -166,8 +276,12 @@ test("Node can load the same Stack preset and tooling for Vite+ task planning", 
       "--input-type=module",
       "-e",
       `
-    import {stack,stackTooling} from "@prinpo/stack/vite";
-    if(!stack({api:true}).length || !stackTooling().fmt.ignorePatterns.length) throw Error("missing preset");
+    import {stack,stackImports,stackTooling} from "@prinpo/stack/vite";
+    const preset = stack({api:{routes:["/login"]},importProtection:{serverOnly:["src/engine/**"]}});
+    if(!preset.length || !stackTooling().fmt.ignorePatterns.length) throw Error("missing preset");
+    for (const path of ["api", "cookies", "social-providers"]) {
+      if (!stackImports().paths.some(rule => rule.name === "better-auth/" + path && rule.message.includes("@prinpo/stack/auth/" + path))) throw Error("missing auth import rule");
+    }
   `,
     ],
     { encoding: "utf8" },

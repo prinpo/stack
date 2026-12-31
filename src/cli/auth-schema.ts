@@ -6,15 +6,19 @@ import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { authMigrationAdvice } from "../auth/files";
 import { isFile } from "../files";
 
 /** Runs in an isolated Bun child with Stack's static environment snapshot, not c12/dotenv. */
 async function run() {
-  const [operation, configPath, outputPath, overwrite] = process.argv.slice(2);
+  const [operation, configPath, outputPath, overwrite, ownership] = process.argv.slice(2);
   const config = resolve(configPath!);
   const output = resolve(outputPath!);
   if (!isFile(config)) throw new Error(`Missing auth config: ${config}`);
   const created = !isFile(output);
+  const advice = authMigrationAdvice(ownership === "managed");
+  if (created && (operation === "check" || operation === "freshness"))
+    throw new Error(`Auth schema is missing. Run stack auth generate. ${advice}`);
   if (created) {
     await mkdir(dirname(output), { recursive: true });
     await writeFile(output, "export {};\n", { flag: "wx" });
@@ -57,11 +61,14 @@ async function run() {
           plugins: options.plugins?.map((plugin) => plugin.id) ?? [],
         }),
       );
-    } else if (operation === "check") {
-      if (created || (await readFile(output, "utf8")).trim() !== code.trim())
-        throw new Error(
-          "Auth schema is missing or out of date. Run stack auth generate --yes, then stack db generate.",
-        );
+    } else if (operation === "check" || operation === "freshness") {
+      const current = (await readFile(output, "utf8")).trim() === code.trim();
+      if (operation === "freshness") {
+        console.log(current ? "current" : "stale");
+        return;
+      }
+      if (!current)
+        throw new Error(`Auth schema is out of date. Run stack auth generate --yes. ${advice}`);
       console.log(
         "Auth configuration and generated schema are current. This does not verify applied database migrations.",
       );
@@ -71,7 +78,7 @@ async function run() {
           "Auth schema exists. Review the changes and rerun with --yes to replace generated output.",
         );
       await writeFile(output, code);
-      console.log(`Generated ${outputPath}. Run stack db generate to create SQL migrations.`);
+      console.log(`Generated ${outputPath}. ${advice}`);
       return;
     }
   } finally {

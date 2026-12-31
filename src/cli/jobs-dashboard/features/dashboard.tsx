@@ -114,7 +114,7 @@ export function Dashboard() {
             {stalled.length > 0 && (
               <span
                 className="attention-dot"
-                aria-label={stalled.length + " queues with pending jobs and no workers"}
+                aria-label={stalled.length + " queues with pending jobs and no worker heartbeats"}
               />
             )}
           </SheetTrigger>
@@ -189,15 +189,15 @@ export function Dashboard() {
                 <Hint
                   label={
                     waitingForWorkers
-                      ? "Pending jobs have no workers. Check the worker process and queue prefix."
-                      : queue.workers === null
-                        ? "Worker discovery unavailable"
-                        : "View worker connections"
+                      ? "Pending jobs with no worker heartbeats. Check worker processes and the queue prefix."
+                      : queue.workerCount === null
+                        ? "Worker heartbeats unavailable"
+                        : "View worker heartbeats"
                   }
                 >
                   <Button
                     className={cn("worker-count", waitingForWorkers && "warning")}
-                    aria-label={queue.workers === null ? "Workers unknown" : undefined}
+                    aria-label={queue.workerCount === null ? "Workers unknown" : undefined}
                     aria-live="polite"
                     variant="ghost"
                     size="sm"
@@ -205,12 +205,12 @@ export function Dashboard() {
                   >
                     {waitingForWorkers ? <AlertTriangle /> : <Server />}
                     {waitingForWorkers
-                      ? "No workers"
-                      : queue.workers === null
+                      ? "No heartbeats"
+                      : queue.workerCount === null
                         ? "Unknown"
-                        : count(queue.workers.length) +
+                        : count(queue.workerCount) +
                           " worker" +
-                          (queue.workers.length === 1 ? "" : "s")}
+                          (queue.workerCount === 1 ? "" : "s")}
                   </Button>
                 </Hint>
                 <Hint label="Queue settings from the local registry. Deployed workers may differ.">

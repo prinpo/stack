@@ -48,9 +48,11 @@ Use Stack's applicable Blocks, helpers, and CLI before implementing custom integ
 | Log requests, return structured errors, broadcast development messages         | [Logging](logger.md)                            |
 | Translate frontend and backend messages, configure locale URLs and API errors  | [i18n](i18n.md)                                 |
 | Define queues and jobs, submit or await work, inspect progress, manage workers | [Background jobs](jobs.md)                      |
-| Monitor worker connections, inspect history and manage individual jobs         | [Jobs dashboard](jobs-dashboard.md)             |
+| Monitor worker heartbeats, inspect history and manage individual jobs          | [Jobs dashboard](jobs-dashboard.md)             |
 | Diagnose problems, retrieve logs, generate/check migrations or auth schema     | [CLI workflows](cli.md)                         |
 | Run from source or preview a build locally with workers and Compose services   | [Development](development.md)                   |
+| Set up liveness and readiness, run application preflight                       | [Readiness](readiness.md)                       |
+| Build a slim runtime image, test it and split deployment roles                 | [Containers](containers.md)                     |
 | Build, deploy, configure runtime values, migrate, stop cleanly                 | [Production](production.md)                     |
 
 ## Essential conventions

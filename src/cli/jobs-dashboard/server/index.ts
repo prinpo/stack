@@ -1,8 +1,8 @@
 import { listenLoopback } from "@prinpo/stack/server";
 import { randomBytes } from "node:crypto";
 
+import { loadRegistry } from "../../jobs-registry";
 import { dashboardApp } from "./app";
-import { loadRegistry } from "./registry";
 import { dashboardStore } from "./store";
 
 const headers = {

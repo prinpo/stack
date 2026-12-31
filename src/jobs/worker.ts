@@ -3,7 +3,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 import { beforeDeadline } from "./deadline";
 import { jobsCleanupTimeoutMs } from "./lifecycle";
-import { workerNameSuffix } from "./worker-identity";
+import { observeWorker } from "./worker-identity";
 
 type PoolOptions = ConstructorParameters<typeof ChildPool>[0];
 
@@ -98,14 +98,14 @@ export class JobsWorker extends Worker<unknown, unknown> {
 
   onRunExit?: (cause?: unknown) => void;
 
-  // Reuse BullMQ's discovery connection. No heartbeat keys or extra timers.
-  async identify() {
-    const client = await this.backend.blockingClient;
-    if (!client) return;
-    const name = this.clientName(workerNameSuffix(this.id, this.concurrency, this.opts.name));
-    const announce = () => void client.clientSetName(name).catch(() => {});
-    client.on("ready", announce);
-    announce();
+  private withdraw?: () => Promise<void>;
+  private removing?: Promise<void>;
+  announce(report: (error: Error) => void) {
+    this.withdraw = observeWorker(this, () => this.attempts, report);
+  }
+
+  private stopReporting() {
+    return (this.removing ??= this.withdraw?.());
   }
 
   override run() {
@@ -116,9 +116,15 @@ export class JobsWorker extends Worker<unknown, unknown> {
     void running
       .then(
         () => {
-          if (!this.isPaused() && !this.isRunning()) return this.onRunExit?.();
+          if (!this.isPaused() && !this.isRunning()) {
+            void this.stopReporting();
+            return this.onRunExit?.();
+          }
         },
-        (cause) => this.onRunExit?.(cause),
+        (cause) => {
+          void this.stopReporting();
+          return this.onRunExit?.(cause);
+        },
       )
       .catch(console.error);
     return running;
@@ -141,6 +147,7 @@ export class JobsWorker extends Worker<unknown, unknown> {
   }
 
   override close(force?: boolean) {
+    void this.stopReporting();
     const closing = super.close(force);
     this.closeDelay.abort();
     return closing;
@@ -182,7 +189,7 @@ export class JobsWorker extends Worker<unknown, unknown> {
   async drain() {
     this.draining = true;
     if (!this.attempts) this.idle.resolve();
-    await this.pause(true);
+    await Promise.all([this.stopReporting(), this.pause(true)]);
     await this.idle.promise;
   }
 

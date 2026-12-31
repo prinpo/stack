@@ -2,19 +2,39 @@ import { existsSync } from "node:fs";
 import { copyFile, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { expect, test } from "vite-plus/test";
+import { expect, test, vi } from "vite-plus/test";
 
 import { command, preparePackage, validatePackage } from "../scripts/release/package";
+import { withReleaseServices } from "../scripts/release/services";
 import { createTestDirectory } from "./test-utils/directory";
 import { inbox } from "./test-utils/smtp";
 
-test("a packed Stack release works outside the workspace, including its CLI and browser build", async () => {
+test("the release gate never uses ambient service URLs when Docker is unavailable", async () => {
+  const cwd = await createTestDirectory("release-no-docker");
+  const check = vi.fn(async () => {});
+  try {
+    vi.stubEnv("PATH", cwd);
+    vi.stubEnv("DATABASE_URL", "postgresql://example.invalid/app");
+    vi.stubEnv("JOBS_REDIS_URL", "redis://example.invalid");
+    vi.stubEnv("STACK_RELEASE_SERVICES", "auto");
+    await withReleaseServices(cwd, check);
+    vi.stubEnv("STACK_RELEASE_SERVICES", "required");
+    await expect(withReleaseServices(cwd, check)).rejects.toThrow("local Docker socket");
+    expect(check).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllEnvs();
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
+test("a nightly tarball works in installed consumers and relocated workspace deployments", async () => {
   const output = await createTestDirectory("release-test");
   try {
     const tarball = await preparePackage(resolve("."), output, "0.1.0-nightly.20261101.42");
     const files = command(["tar", "-tzf", tarball], output).split("\n");
     const docs = [...new Bun.Glob("docs/consumer/**/*.md").scanSync(".")];
     expect(files).toEqual(expect.arrayContaining(docs.map((file) => `package/${file}`)));
+    expect(files).toContain("package/docs/consumer/containers.md");
     expect(files).not.toContain("package/docs/README.md");
     expect(command(["tar", "-xOf", tarball, "package/README.md"], output)).toMatch(
       /^# @prinpo\/stack\n/,
@@ -29,7 +49,7 @@ test("a packed Stack release works outside the workspace, including its CLI and 
   } finally {
     await rm(output, { recursive: true, force: true });
   }
-}, 120_000);
+}, 180_000);
 
 /** The dashboard loads its assets on startup, before a snapshot needs Redis. */
 async function checkDashboard(cwd: string, env: NodeJS.ProcessEnv) {
@@ -95,6 +115,7 @@ async function checkStandaloneMail(tarball: string) {
     expect(existsSync(join(deployed, "node_modules/@prinpo/stack/src/cli/jobs-dashboard"))).toBe(
       false,
     );
+    command(["./node_modules/.bin/stack", "verify", "--standalone"], deployed, env);
     const server = await inbox();
     try {
       const child = Bun.spawn(["./node_modules/.bin/stack", "start"], {

@@ -1,64 +1,23 @@
-import { staticPlugin } from "@elysiajs/static";
 import { type AnyElysia, Elysia, NotFoundError } from "elysia";
-import { readFile } from "node:fs/promises";
-import { join, resolve, sep } from "node:path";
 
-import { escapeRegExp, apiPrefix as normalizeApiPrefix } from "./api-prefix";
 import { onAvailablePort } from "./ports";
-import { createSpaHandler } from "./spa";
+import { type ServeAppPluginsOptions, createSpaHandler } from "./spa";
 import { assertStartupAllowed } from "./startup-guard";
 
-export interface ServeAppPluginsOptions {
-  /** Browser build directory, relative to the server's working directory. */
-  assets?: string;
-  /** Reserved API namespace. Unknown API paths never return the app shell. */
-  apiPrefix?: string;
-  /** Prepare the HTML shell once at startup; assets on disk remain unchanged. */
-  transformIndexHtml?: (html: string) => string | Promise<string>;
-}
+export type { ServeAppPluginsOptions } from "./spa";
 
 /** Serve a built SPA on the same origin as an ordinary Elysia application. */
-async function serveAppPlugin({
-  assets = "dist/client",
-  apiPrefix = "/api",
-  transformIndexHtml,
-}: ServeAppPluginsOptions = {}) {
-  const prefix = normalizeApiPrefix(apiPrefix);
-  const directory = resolve(assets);
-  const original = await readFile(resolve(directory, "index.html"), "utf8");
-  const shell = transformIndexHtml ? await transformIndexHtml(original) : original;
-  const serveShell = createSpaHandler(shell, {
-    apiPrefix: prefix,
-    cacheControl: transformIndexHtml ? "no-store" : "no-cache",
-  });
-  return new Elysia({ name: "prinpo:serve-app", seed: [directory, prefix] })
-    .use(
-      await staticPlugin({
-        assets: directory,
-        prefix: "",
-        alwaysStatic: true,
-        // The pinned static plugin skips registration entirely when this limit is exceeded.
-        staticLimit: Number.POSITIVE_INFINITY,
-        ignorePatterns: [
-          ".DS_Store",
-          ".git",
-          ".env",
-          // The static plugin matches asset-relative paths with a leading separator.
-          new RegExp(`^${escapeRegExp(join(sep, "index.html"))}$`),
-          new RegExp(`^${escapeRegExp(join(sep, prefix))}(?:[/\\\\]|$)`),
-        ],
-        maxAge: 0,
-        directive: "no-cache",
-      }),
-    )
-    .all("/*", ({ request, path }) => {
-      const response = serveShell(request, path);
+export async function serveAppPlugin(options: ServeAppPluginsOptions = {}) {
+  const serve = await createSpaHandler(options);
+  return new Elysia({ name: "prinpo:serve-app", seed: [options.assets, options.apiPrefix] }).all(
+    "/*",
+    async ({ request }) => {
+      const response = await serve(request);
       if (!response) throw new NotFoundError();
       return response;
-    });
+    },
+  );
 }
-
-export { serveAppPlugin };
 
 type ServeAppOptions = {
   port?: number;

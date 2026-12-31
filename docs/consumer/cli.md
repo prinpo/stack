@@ -49,22 +49,32 @@ Bun is required. Standalone initialization also requires Git. Linux is tested; t
 
 ## Choose a command by evidence needed
 
-| Task                                       | Command                                               | What the result establishes                                                                                 |
-| ------------------------------------------ | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| Inspect a new or unfamiliar application    | `bunx --no-install stack doctor --json`               | Detected entry points, schema directories, Compose, database migrations, auth files, and configured locales |
-| Verify a built worker before deployment    | `bunx --no-install stack worker --check`              | Server configuration, datastore and handler initialization succeed in a fresh worker process                |
-| Monitor queues and worker connections      | `bunx --no-install stack jobs dashboard`              | [Jobs dashboard](jobs-dashboard.md) with live status, retained data and optional remote access              |
-| Inspect recent request failures            | `bunx --no-install stack logs errors --json`          | Persisted local error events                                                                                |
-| Trace one request                          | `bunx --no-install stack logs <request-id> --json`    | Persisted events selected by the native request selector                                                    |
-| Watch a reproduction                       | `bunx --no-install stack logs --follow --json`        | New local events as newline-delimited JSON                                                                  |
-| Inspect configuration                      | `bunx --no-install stack env load --agent`            | The native effective server configuration report                                                            |
-| Open a protected screen in development     | `bunx --no-install stack auth login --as admin`       | Single-use URL for a declared test identity                                                                 |
-| Check auth generation drift                | `bunx --no-install stack auth check`                  | Generated auth schema matches current configuration                                                         |
-| Inspect auth configuration                 | `bunx --no-install stack auth info`                   | JSON config/schema paths, adapter, and enabled plugin IDs                                                   |
-| Inspect translation inputs                 | `bun stack i18n translate --dry-run`                  | Catalogs selected by the pinned GT CLI                                                                      |
-| Generate SQL after schema changes          | `bunx --no-install stack db generate --name <change>` | New native Drizzle migration artifacts                                                                      |
-| Check migration history                    | `bunx --no-install stack db check`                    | Native Drizzle migration consistency checks                                                                 |
-| Apply migrations to a development database | `bunx --no-install stack db migrate`                  | Native migrator completed against the selected database                                                     |
+| Task                                       | Command                                                       | What the result establishes                                                                                 |
+| ------------------------------------------ | ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| Inspect a new or unfamiliar application    | `bunx --no-install stack doctor --json`                       | Detected entry points, schema directories, Compose, database migrations, auth files, and configured locales |
+| Audit an upgrade                           | `bunx --no-install stack upgrade --check --json`              | Blocking findings and changes to review for the installed version                                           |
+| Check generated artifacts                  | `bunx --no-install stack doctor --deep --json`                | Generated Auth freshness and managed SQL drift, without a live database                                     |
+| Detect ungenerated SQL                     | `bunx --no-install stack db generate --check --json`          | Current schema compared with local snapshots                                                                |
+| Inspect proposed migration operations      | `bunx --no-install stack db generate --explain --output json` | Native Kit operations against local snapshots, including affected schema objects                            |
+| Inspect complete schema SQL                | `bunx --no-install stack db export --output json`             | [Full declarations and warnings for upgrade review](database.md#compare-sql-across-upgrades)                |
+| Check applied migrations                   | `bunx --no-install stack db status --json`                    | Read-only migration history on the selected database                                                        |
+| Check a deployment offline                 | `bunx --no-install stack verify --standalone --json`          | Packaged file inventory, links, entry points and statically resolved dependencies                           |
+| Run a deployment command                   | `bunx --no-install stack run audit --built -- --dry-run`      | Runs the declared `audit` entry and forwards its arguments                                                  |
+| Run application probes                     | `bunx --no-install stack preflight --entry readiness --json`  | Bounded [readiness checks](readiness.md) declared by the application                                        |
+| Sample production queues                   | `bunx --no-install stack jobs status --entry queues --json`   | [Queue activity and worker visibility](jobs-dashboard.md) at the instant of the sample                      |
+| Verify a built worker before deployment    | `bunx --no-install stack worker --check`                      | Server configuration, datastore and handler initialization succeed in a fresh worker process                |
+| Monitor queues and worker heartbeats       | `bunx --no-install stack jobs dashboard`                      | [Jobs dashboard](jobs-dashboard.md) with live status, retained data and optional remote access              |
+| Inspect recent request failures            | `bunx --no-install stack logs errors --json`                  | Persisted local error events                                                                                |
+| Trace one request                          | `bunx --no-install stack logs <request-id> --json`            | Persisted events selected by the native request selector                                                    |
+| Watch a reproduction                       | `bunx --no-install stack logs --follow --json`                | New local events as newline-delimited JSON                                                                  |
+| Inspect configuration                      | `bunx --no-install stack env load --agent`                    | The native effective server configuration report                                                            |
+| Open a protected screen in development     | `bunx --no-install stack auth login --as admin`               | Single-use URL for a declared test identity                                                                 |
+| Check auth generation drift                | `bunx --no-install stack auth check`                          | Generated auth schema matches current configuration                                                         |
+| Inspect auth configuration                 | `bunx --no-install stack auth info`                           | JSON config/schema paths, adapter, and enabled plugin IDs                                                   |
+| Inspect translation inputs                 | `bun stack i18n translate --dry-run`                          | Catalogs selected by the pinned GT CLI                                                                      |
+| Generate SQL after schema changes          | `bunx --no-install stack db generate --name <change>`         | New native Drizzle migration artifacts                                                                      |
+| Check migration history                    | `bunx --no-install stack db check`                            | Native Drizzle migration consistency checks                                                                 |
+| Apply migrations to a development database | `bunx --no-install stack db migrate`                          | Native migrator completed against the selected database                                                     |
 
 Use the actual command exit status when deciding whether a step succeeded. Stack preserves native tool output and failure statuses; its own diagnostics go to stderr. Use leaf-command `--help` to discover native flags rather than guessing them.
 
@@ -78,6 +88,12 @@ bunx --no-install stack doctor --auth-config src/server/auth/options.ts --auth-s
 ```
 
 Doctor imports and validates the optional `stack.config.ts` and inspects the other conventional files structurally. It resolves no credentials, starts no services, and runs no lifecycle scripts. Its JSON includes `config` with the Stack configuration source, registered scripts and `jobsDashboard` when configured. Human-readable output shows effective actions and payload visibility for each enabled command. Inspect `enabled`, `ready`, and `reason` where present in `frontend`, `backend`, `worker`, `database`, `auth`, `i18n`, `compose`, and `previewCompose`. `env.client` and `env.server` report directory presence. Compose and database findings distinguish configuration overrides from missing files.
+
+In an application, `dependencyIssues` reports incompatible declarations and overrides for Stack-owned libraries, including Better Auth. Doctor reads declared versions and catalog entries. Use the lockfile to check what was actually installed. The database report includes `ownership` and `dev`. Auth's `schemaPresent` records file presence and `freshness` starts as `not_checked` for an existing file.
+
+Use `stack doctor --deep --json` in a trusted application directory to run the Auth generator comparison and, for managed databases, the SQL snapshot check. This loads application configuration and static schema modules. Keep those modules free of side effects. External databases retain their own migration workflow. Use [database diagnostics](database.md) for connected checks.
+
+Before upgrading, run `stack upgrade --check --json` against the installed target release. It combines deep checks with the Bun and frontend toolchain, import and environment conventions, and deployment settings. Resolve blocking `issues` and read the `review` list, including any development login, translation and migration steps. It does not install packages or apply changes.
 
 From a workspace root or member, `stack doctor --workspace` checks Stack apps in separate processes. With an isolated linker, run the command from a member that installs Stack. The report shows each app's path, capabilities and Portless name or inferred development ports. Shared packages list the apps that depend on them, including through other packages. Other workspace members count toward the summary but do not get an app check.
 
@@ -125,7 +141,7 @@ For a managed database, `stack dev` applies existing migrations on the `developm
 
 Compose defaults to `managed` for both `dev` and `preview`. Use `start-only` to leave the project running or `external` to manage it independently. `database: "external"` leaves migrations under explicit ownership even if a root `drizzle.config.ts` exists. See [Compose dependencies](development.md#development-compose-dependencies) and [the database lifecycle](database.md#migration-ownership-and-diagnostic-boundaries).
 
-Each script name refers to one entry in the app's `package.json`. Stack executes that entry with `/bin/sh` and makes local package binaries available. Register each phase explicitly. Scripts inherit the command's environment, including `APP_ENV` and `NODE_ENV`. For development, [select individual variables](development.md#development-compose-dependencies) with `devEnv.compose` and `devEnv.scripts`. Other phases can use `stack env run` inside the specific script that needs Varlock.
+For `start.pre` and `worker.pre`, a [declared standalone entry](production.md#named-commands-and-private-assets) runs directly and takes precedence over a package script with the same name. Otherwise each script name refers to one entry in the app's `package.json`. Stack executes that entry with `/bin/sh` and makes local package binaries available. Register each phase explicitly. Scripts inherit the command's environment, including `APP_ENV` and `NODE_ENV`. For development, [select individual variables](development.md#development-compose-dependencies) with `devEnv.compose` and `devEnv.scripts`. Other phases can use `stack env run` inside the specific script that needs Varlock.
 
 | Command           | `pre`                                                                | `post`                                                  |
 | ----------------- | -------------------------------------------------------------------- | ------------------------------------------------------- |
@@ -262,6 +278,29 @@ For these commands, `--env` takes precedence over inherited `APP_ENV`, then the 
 
 Use `stack build --standalone` to include a [relocatable Bun deployment](production.md#standalone-directory) in `dist/standalone/`. Use `stack build --standalone-full` for custom loaders that need all Stack runtime dependencies. The summary reports deployment bytes separately from browser assets. Ordinary builds also clear a previous standalone directory.
 
+### Build reports and verification
+
+```sh
+bunx --no-install stack build --inputs --json
+bunx --no-install stack build --standalone --analyze --strict-tracing --json
+bunx --no-install stack verify --standalone --json
+```
+
+- `--inputs` lists paths relative to the application or workspace root. It groups application, workspace, configuration, runtime, asset and verification inputs. It leaves existing builds in place. Check dynamic filesystem reads and test tools before using this inventory to write a Docker allowlist.
+- `--json` reserves stdout for the report. Build tools and hooks write progress to stderr. Successful reports include the profile, elapsed milliseconds, output directories, file counts and bytes. For deployments, `standalone` adds package count, tracing, copying and verification times, plus `fallbacks`. Failed builds exit nonzero. Read stderr for the cause.
+- `--analyze` adds per-package bytes, owners, inclusion paths, shared dependencies, duplicate versions, source maps and declarations. Treat [browser-only candidates](production.md#standalone-directory) as suggestions based on emitted Vite modules and the runtime graph. Check server rendering, workers, operator commands and dynamic loading before moving packages to development dependencies.
+- `--strict-tracing` fails if a build would automatically retain all of Stack's runtime dependencies. Use it with `--standalone`. Omit it when explicitly requesting `--standalone-full`.
+- `--max-size 150MB` limits the whole standalone directory. `--max-browser-size 5MiB` limits the browser directory including generated compressed variants. Use bytes or decimal or binary units. Regular files count once and symbolic links add no bytes. An exceeded budget prevents publication of the build manifest.
+- Standalone builds run offline verification automatically. Repeat `stack verify --standalone` from source or the relocated directory. It checks the recorded files, links and runtime imports without executing the application. Opaque shell commands, custom loaders, dynamic paths, provider settings and live service behavior still need runtime checks.
+
+For an active check, use a trusted deployment and disposable services. The following example assumes a declared `audit` command, a route that returns success at `/ready`, and a JSON object of string overrides in a private file outside the build.
+
+```sh
+bunx --no-install stack verify --standalone --smoke --smoke-env /tmp/test-settings.json --path /ready --command audit -- --dry-run
+```
+
+This copies the deployment into a temporary directory, uses a loopback port and the test profile with production behavior, checks HTTP and a public asset when available, stops HTTP, checks the worker when present, then runs the optional command. Select a specific file with `--asset /logo.svg`. To test SPA navigation, set `--path` to an application route such as `/reports/current`. The request accepts HTML. The app and its startup hooks can make external changes. Managed startup requires `--allow-migrations` because it can apply SQL. Keep real credentials out of the smoke environment. See [production deployment](production.md) and [container examples](containers.md).
+
 ### Local build preview
 
 After `stack build`, run `stack preview` from the application root. Stack reads the successful build manifest, starts dependencies from `docker-compose.preview.yml` if present, and waits for Compose readiness. Bun runs the built app locally. When both HTTP and a worker are present, preview waits for the HTTP entry to finish startup, including Stack’s database migrations, before launching the worker as a separate process. Frontend-only, backend-only and worker-only builds use the same command. In a worker-only build with the Database Block, preview applies the packaged migrations before importing the worker.
@@ -269,6 +308,8 @@ After `stack build`, run `stack preview` from the application root. Stack reads 
 Preview runs without a source watcher. Rebuild after source edits and restart preview after runtime configuration changes. Ctrl+C stops HTTP and the optional dashboard, drains the worker, and stops the preview Compose project. An application process failure ends the session. A dashboard failure leaves the app running.
 
 Read [development](development.md) for process/watch/Compose behavior and [production](production.md) for build artifacts, startup, migrations, and shutdown.
+
+Use `stack dev --workspace --filter shop,admin --json` for [workspace lifecycle events](monorepo.md#supervise-workspace-sessions) from selected applications.
 
 ## Jobs workers
 

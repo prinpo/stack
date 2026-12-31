@@ -58,6 +58,8 @@ export interface EdenInfiniteQueryOptionsArgs<TInput, TOutput, TPageParam> {
   inputForKey?: unknown;
   /** Ordered path-parameter applications for cache identity. */
   pathParams?: EdenQueryKeyPathParam[];
+  /** Canonical cache scope from edenScopeKey. */
+  scopeKey?: string;
   /** Function to fetch data with cursor */
   fetch: (input: TInput & { cursor: TPageParam }, signal?: AbortSignal) => Promise<TOutput>;
   /** Initial page param for first fetch */
@@ -255,6 +257,8 @@ export function edenInfiniteQueryOptions<
   input: TInput | SkipToken;
   inputForKey?: unknown;
   pathParams?: EdenQueryKeyPathParam[];
+  /** Canonical cache scope from edenScopeKey. */
+  scopeKey?: string;
   fetch: (input: TInput & { cursor: TPageParam }, signal?: AbortSignal) => Promise<TOutput>;
   initialPageParam: TPageParam;
   opts: AnyEdenInfiniteQueryOptionsIn<TOutput, TData, TError, TPageParam>;
@@ -267,6 +271,7 @@ export function edenInfiniteQueryOptions<
     path,
     input: inputIsSkipToken ? args.inputForKey : input,
     pathParams: args.pathParams,
+    scopeKey: args.scopeKey,
     type: "infinite",
     initialPageParam,
   }) as DataTag<EdenQueryKey, InfiniteData<TOutput, TPageParam>, TError>;

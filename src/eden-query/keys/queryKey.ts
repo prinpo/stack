@@ -48,6 +48,8 @@ export interface GetQueryKeyOptions {
   input?: unknown;
   /** Ordered path-parameter applications */
   pathParams?: EdenQueryKeyPathParam[];
+  /** Canonical cache scope from edenScopeKey. */
+  scopeKey?: string;
   /** Query type: 'query', 'infinite', or 'any' */
   type?: QueryType;
   /** Initial page parameter that distinguishes exact infinite queries. */
@@ -92,6 +94,7 @@ export function getQueryKey(opts: GetQueryKeyOptions): EdenQueryKey {
   if (
     (opts.input === undefined || opts.input === skipToken) &&
     !hasPathParams &&
+    opts.scopeKey === undefined &&
     (!type || type === "any")
   ) {
     return [path];
@@ -109,6 +112,7 @@ export function getQueryKey(opts: GetQueryKeyOptions): EdenQueryKey {
   // Build metadata object
   const meta: Record<string, unknown> = {};
 
+  if (opts.scopeKey !== undefined) meta.scope = opts.scopeKey;
   if (input !== undefined) {
     meta.input = input;
   }

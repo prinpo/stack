@@ -1,26 +1,48 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
+import type { checkMigrations } from "../database/check";
+
 import { type DoctorReport, doctorProblems } from "./doctor-report";
 import {
   type AppKind,
   type DependencyIssue,
+  dependencyMessage,
   memberDependencyIssues,
+  ownedDependencyIssues,
   planStarter,
   workspacePolicy,
 } from "./init/dependencies";
-import { dependenciesOf, requirements, workspaceMembers, workspaceRoot } from "./workspace";
+import {
+  dependenciesOf,
+  manifestAt,
+  requirements,
+  workspaceMembers,
+  workspaceRoot,
+} from "./workspace";
 
 function textFile(path: string) {
   return existsSync(path) ? readFileSync(path, "utf8") : "";
 }
 
-function inspectApplication(dir: string, path: string) {
+export function inspectApplication(dir: string, path: string, deep = false) {
   const result = Bun.spawnSync(
-    [process.execPath, "--no-env-file", join(import.meta.dir, "main.ts"), "doctor", "--json"],
-    { cwd: dir },
+    [
+      process.execPath,
+      "--no-env-file",
+      join(import.meta.dir, "main.ts"),
+      "doctor",
+      ...(deep ? ["--deep"] : []),
+      "--json",
+    ],
+    { cwd: dir, timeout: deep ? 120_000 : undefined },
   );
-  let report: DoctorReport | undefined;
+  let report:
+    | (DoctorReport & {
+        dependencyIssues: string[];
+        database: { schemaCheck?: Awaited<ReturnType<typeof checkMigrations>> };
+      })
+    | undefined;
   try {
     if (result.stdout.length) {
       const parsed = JSON.parse(result.stdout.toString().trim().split("\n").at(-1)!);
@@ -127,19 +149,35 @@ export function inspectWorkspace() {
     claims.set(key, { name, label });
   };
 
+  function checkDependencies(name: string, findings: DependencyIssue[]) {
+    return findings.map((issue) => {
+      conflict(issue).names.push(name);
+      const message = dependencyMessage(issue);
+      issues.add(`${name}: ${message}`);
+      return message;
+    });
+  }
+
+  // Check the root and linked packages for independent declarations. The root
+  // overrides themselves are already checked for starters and Stack members.
+  const declarations = { ...policy, overrides: undefined };
+  checkDependencies(
+    "workspace root",
+    ownedDependencyIssues(manifestAt(workspace.root), declarations),
+  );
+  const checked = new Set<string>();
   for (const member of members) {
     const { dir, name, manifest } = member;
     const path = relative(workspace.root, dir);
     claim("workspace package " + name, name, path);
-    const deps = requirements(manifest);
-    if (!deps["@prinpo/stack"]) continue;
-    const dependencyIssues = memberDependencyIssues(deps, policy).map((issue) => {
-      conflict(issue).names.push(name);
-      const message = `expected ${issue.dep} compatible with ${issue.pin}, found ${issue.range ?? "missing catalog entry"}`;
-      issues.add(`${name}: ${message}`);
-      return message;
-    });
+    if (!requirements(manifest)["@prinpo/stack"]) continue;
+    const dependencyIssues = checkDependencies(name, memberDependencyIssues(manifest, policy));
     const shared = dependenciesOf(member, members);
+    for (const pkg of shared) {
+      if (checked.has(pkg.dir) || requirements(pkg.manifest)["@prinpo/stack"]) continue;
+      checked.add(pkg.dir);
+      checkDependencies(pkg.name, ownedDependencyIssues(pkg.manifest, declarations));
+    }
     for (const dep of shared) packages.add(dep.name);
     for (const pkg of [member, ...shared])
       for (const [key, value] of Object.entries(requirements(pkg.manifest)))
@@ -167,7 +205,9 @@ export function inspectWorkspace() {
     const { report, error } = inspectApplication(dir, path);
     if (error) {
       const reasons = report && doctorProblems(report);
-      problem(`${name}: ${error}`, [name], path, reasons?.length ? reasons.join("\n") : error);
+      // Doctor also fails on direct declarations, already grouped above.
+      if (reasons?.length || !report?.dependencyIssues?.length)
+        problem(`${name}: ${error}`, [name], path, reasons?.length ? reasons.join("\n") : error);
     }
     try {
       if ((Bun.TOML.parse(textFile(join(dir, "bunfig.toml"))) as { env?: boolean }).env !== false)

@@ -7,6 +7,7 @@ import { stripVTControlCharacters } from "node:util";
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 
 import { createTestDirectory } from "./test-utils/directory";
+import { freePort } from "./test-utils/port";
 import { type TestRedis, testRedis } from "./test-utils/redis";
 
 let redis: TestRedis;
@@ -351,11 +352,12 @@ test.each(["success", "failure"])(
   },
 );
 
-test("a signal during application loading waits for the acquired Jobs cleanup budget", () => {
+test("a signal during application loading waits for the acquired Jobs cleanup budget", async () => {
   const result = runHost(`
     import {Elysia, startServer} from "@prinpo/stack/server";
     import {jobsPlugin} from "@prinpo/stack/jobs/elysia";
     import {defineQueue} from "@prinpo/stack/jobs";
+    process.env.PORT = "${await freePort()}";
     await startServer(async () => {
       process.kill(process.pid, "SIGTERM");
       await Bun.sleep(100);

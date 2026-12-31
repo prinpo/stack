@@ -35,6 +35,8 @@ const worker = defineCommand({
         manifest.config.scripts?.worker?.pre,
         "worker pre",
         env,
+        undefined,
+        manifest.config.standalone,
       );
       if (status) {
         process.exitCode = status;

@@ -1,122 +1,88 @@
-import { parse } from "@babel/parser";
-import { traverseFast } from "@babel/types";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 
-interface Imports {
-  entries: Set<string>;
-  compiler: boolean;
-}
+import { type ImportGraph, matchesPackage } from "./import-graph";
 
-// Scan the shipped programs, including files added by build.post and modules
-// that Bun would tree-shake. A computed package name can select any Block.
-function collect(file: string, imports: Imports) {
-  const tree = parse(readFileSync(file, "utf8"), {
-    sourceType: "unambiguous",
-    plugins: ["typescript", "jsx"],
-    allowReturnOutsideFunction: true,
-  });
-
-  function add(value: string, mayGenerateTypes = true) {
-    const entry = value.split(/[?#]/, 1)[0];
-    if (entry.startsWith("@prinpo/stack/")) imports.entries.add(entry);
-    if (entry === "@prinpo/stack/openapi" && mayGenerateTypes) imports.compiler = true;
-  }
-  return !traverseFast(tree, (node) => {
-    switch (node.type) {
-      case "ImportDeclaration":
-        if (node.importKind !== "type") {
-          // Only OpenAPI's native fromTypes helper needs the compiler peer.
-          add(
-            node.source.value,
-            node.specifiers.some(
-              (specifier) =>
-                specifier.type === "ImportNamespaceSpecifier" ||
-                (specifier.type === "ImportSpecifier" &&
-                  (specifier.imported.type !== "Identifier" ||
-                    specifier.imported.name === "fromTypes")),
-            ),
-          );
-        }
-        break;
-      case "TSExternalModuleReference":
-        add(node.expression.value);
-        break;
-      case "ExportNamedDeclaration":
-      case "ExportAllDeclaration":
-        if (node.source && node.exportKind !== "type") add(node.source.value);
-        break;
-      case "ImportExpression": {
-        const { source } = node;
-        if (source.type === "StringLiteral") add(source.value);
-        else if (source.type === "TemplateLiteral") {
-          const prefix = source.quasis[0].value.cooked;
-          if (prefix == null) return traverseFast.stop;
-          if (!source.expressions.length) add(prefix);
-          else if (!/^\.\.?\//.test(prefix)) return traverseFast.stop;
-        } else return traverseFast.stop;
-        break;
-      }
-      case "Identifier":
-        // CommonJS loaders can be passed around and called through aliases.
-        if (["require", "createRequire", "eval", "Function"].includes(node.name))
-          return traverseFast.stop;
-    }
-  });
-}
+const stackPrefix = "@prinpo/stack/";
 
 /** Trace Stack's own installed entry points only. Never bundle or prune an app package. */
-export async function stackDependencies(stack: string, directories: string[], migrations: boolean) {
-  const imports: Imports = { entries: new Set(), compiler: false };
-  const programs = new Bun.Glob("**/*.{js,jsx,ts,tsx,cjs,mjs,cts,mts}");
-  for (const cwd of directories) {
-    for (const file of programs.scanSync({ cwd, dot: true })) {
-      if (/\.d\.[cm]?ts$/.test(file)) continue;
-      try {
-        if (collect(join(cwd, file), imports)) continue;
-      } catch {
-        // Bun also accepts syntax outside Babel's parser configuration.
-      }
-      console.warn(
-        `Standalone: keeping all Stack runtime dependencies for untraced imports in ${file}.`,
-      );
-      return;
+export async function stackDependencies(
+  stack: string,
+  graph: ImportGraph,
+  migrations: boolean,
+  fallbacks?: string[],
+) {
+  const reasons = fallbacks ?? [];
+  const entries = new Set<string>(["@prinpo/stack/env/defaults", "@prinpo/stack/package.json"]);
+  const entrypoints = [join(stack, "src/cli/main.ts"), join(stack, "src/start-frontend.ts")];
+  let compiler = false;
+  for (const edge of graph) {
+    if ("reason" in edge) {
+      if (matchesPackage(edge.prefix, "@prinpo/stack"))
+        reasons.push(
+          `${edge.location}: ${edge.reason}${edge.prefix === undefined ? "" : " could select an unknown Stack entry"}`,
+        );
+      continue;
+    }
+    const entry = edge.id.split(/[?#]/, 1)[0];
+    if (entry === "@prinpo/stack/openapi" && edge.compiler) compiler = true;
+    if (!entry.startsWith(stackPrefix) || entries.has(entry)) continue;
+    try {
+      entrypoints.push(Bun.resolveSync(entry, stack));
+      entries.add(entry);
+    } catch {
+      reasons.push(`${edge.location}: unable to resolve ${entry}`);
     }
   }
 
-  try {
-    return await trace(stack, imports, migrations);
-  } catch {
-    // Resolution and bundling are an optimization. A working Bun program can
-    // use a loader or resolution mode that the bundler doesn't support.
-    console.warn(
-      "Standalone: unable to trace Stack imports. Keeping all Stack runtime dependencies.",
-    );
-    return;
+  if (!reasons.length) {
+    try {
+      const dependencies = await trace(stack, entrypoints, compiler, migrations, reasons);
+      if (dependencies) return dependencies;
+    } catch (error) {
+      // Resolution and bundling are an optimization. A working Bun program can
+      // use a loader or resolution mode that the bundler doesn't support.
+      reasons.push(
+        `unable to trace Stack imports: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
   }
+  if (!fallbacks)
+    for (const reason of reasons)
+      console.warn(`Standalone: keeping all Stack runtime dependencies for ${reason}.`);
 }
 
-async function trace(stack: string, { entries, compiler }: Imports, migrations: boolean) {
-  // The CLI dispatches commands by name and the frontend is a separate Bun
-  // entry. Native Kit and its ORM peer are launched outside Bun's import graph.
-  const entrypoints = ["cli/lifecycle.ts", "cli/worker.ts", "start-frontend.ts"].map((file) =>
-    join(stack, "src", file),
-  );
-  for (const entry of entries) {
-    if (entry === "@prinpo/stack/env/defaults" || entry === "@prinpo/stack/package.json") continue;
-    entrypoints.push(Bun.resolveSync(entry, stack));
-  }
+async function trace(
+  stack: string,
+  entrypoints: string[],
+  compiler: boolean,
+  migrations: boolean,
+  reasons: string[],
+) {
+  const runtimeCommands = new Set(["./lifecycle", "./worker", "./run", "./preflight", "./jobs"]);
   const result = await Bun.build({
     entrypoints,
     target: "bun",
     packages: "external",
     define: { "process.env.NODE_ENV": '"production"' },
     metafile: true,
+    throw: false,
     // A public Block may use another public Stack entry by package name.
     plugins: [
       {
-        name: "stack-self-imports",
+        name: "stack-runtime-imports",
         setup(build) {
+          // Follow the production command dispatch without walking development
+          // commands, workspace development or the source-only dashboard.
+          build.onResolve({ filter: /^\.\// }, ({ path, importer, kind }) => {
+            if (kind !== "dynamic-import") return;
+            if (
+              (importer === join(stack, "src/cli/main.ts") && !runtimeCommands.has(path)) ||
+              path.startsWith("./jobs-dashboard/") ||
+              path === "./workspace-dev" ||
+              path === "./import-graph"
+            )
+              return { path, external: true };
+          });
           build.onResolve({ filter: /^@prinpo\/stack\// }, ({ path }) => ({
             path: Bun.resolveSync(path, stack),
           }));
@@ -124,10 +90,21 @@ async function trace(stack: string, { entries, compiler }: Imports, migrations: 
       },
     ],
   });
+  if (!result.success) {
+    for (const { message, position } of result.logs) {
+      // Bun reports one-based columns, Babel reports zero-based columns.
+      const at = position
+        ? `${relative(process.cwd(), position.file)}:${position.line}:${position.column}: `
+        : "";
+      reasons.push(`${at}unable to trace Stack imports: ${message}`);
+    }
+    if (!result.logs.length) reasons.push("unable to trace Stack imports: Bun build failed");
+    return;
+  }
   const dependencies = new Set(migrations ? ["drizzle-kit", "drizzle-orm"] : []);
   for (const input of Object.values(result.metafile!.inputs)) {
     for (const edge of input.imports) {
-      if (edge.external)
+      if (edge.external && !edge.path.startsWith("."))
         dependencies.add(
           edge.path
             .split("/")

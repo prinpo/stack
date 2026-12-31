@@ -13,6 +13,7 @@ export {
 export type { GetMutationKeyOptions, GetQueryKeyOptions } from "./keys/queryKey";
 // Query key generation
 export { getMutationKey, getQueryKey } from "./keys/queryKey";
+export { type EdenQueryScope, edenScopeKey } from "./keys/scope";
 // Query key types
 export type {
   EdenMutationKey,
@@ -41,6 +42,7 @@ export { edenQueryOptions } from "./options/queryOptions";
 export {
   type CreateEdenOptionsProxyOptions,
   createEdenOptionsProxy,
+  scopeEden,
 } from "./proxy/createOptionsProxy";
 // Decorator types for query/mutation procedures
 export type {

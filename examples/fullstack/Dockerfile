@@ -1,22 +1,34 @@
-# Build from the repository root: docker build -f examples/fullstack/Dockerfile .
+# BuildKit, from the repository root.
 FROM oven/bun:1.5.0 AS build
 WORKDIR /app
-COPY . .
-RUN bun install --frozen-lockfile --ignore-scripts
+COPY package.json bun.lock bunfig.toml ./
+COPY examples/fullstack/package.json ./examples/fullstack/
+RUN --mount=type=cache,target=/root/.bun/install/cache \
+    bun install --frozen-lockfile --ignore-scripts
+COPY src ./src
+COPY scripts/generate-database-exports.ts ./scripts/
+COPY examples/fullstack ./examples/fullstack
 RUN bun --no-env-file scripts/generate-database-exports.ts
-RUN cd examples/fullstack && bun run stack build
-
-FROM oven/bun:1.5.0 AS runtime
-WORKDIR /app
-# Stack publishes Bun/TypeScript sources and externalizes runtime packages.
-COPY --from=build /app/package.json ./package.json
-COPY --from=build /app/node_modules ./node_modules
-COPY --from=build /app/src ./src
-COPY --from=build /app/examples/fullstack/package.json ./examples/fullstack/package.json
-COPY --from=build /app/examples/fullstack/dist ./examples/fullstack/dist
-COPY --from=build /app/examples/fullstack/env ./examples/fullstack/env
 WORKDIR /app/examples/fullstack
-ENV NODE_ENV=production HOST=0.0.0.0
+RUN --network=none bun run stack build --standalone --strict-tracing --max-size 80MB
+
+FROM oven/bun:1.5.0-slim AS standalone
+WORKDIR /app
+# Fresh named volumes inherit the owner of the mount point.
+RUN mkdir /data && chown bun:bun /data
+COPY --from=build /app/examples/fullstack/dist/standalone/ ./
+ENV NODE_ENV=production HOST=0.0.0.0 LOG_DIR=/tmp/stack-logs
+USER bun
+RUN --network=none bun --no-env-file ./node_modules/.bin/stack verify --standalone
 EXPOSE 3000
-ENTRYPOINT ["bun", "--no-env-file", "/app/src/cli/main.ts"]
+ENTRYPOINT ["bun", "--no-env-file", "./node_modules/.bin/stack"]
+
+# Optional one-shot job. Native db migrate uses the source config and migration directory.
+FROM standalone AS database
+COPY --from=build /app/examples/fullstack/drizzle.config.ts ./
+COPY --from=build /app/examples/fullstack/src/env-gen/server.ts ./src/env-gen/
+COPY --from=build /app/examples/fullstack/migrations ./migrations
+CMD ["db", "migrate", "--env", "production"]
+
+FROM standalone AS runtime
 CMD ["start"]

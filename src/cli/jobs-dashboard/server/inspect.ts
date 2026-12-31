@@ -3,6 +3,7 @@ import type { RedisClient } from "bun";
 import type { DashboardStore } from "./store";
 import type { Selection } from "./validation";
 
+import { readWorkerLeases } from "../../../jobs/worker-identity";
 import { pageSize, rangeMinutes } from "../pagination";
 import {
   type State,
@@ -10,11 +11,11 @@ import {
   counts,
   privateFields,
   records,
+  schedules,
   states,
   summaryFields,
 } from "./queries";
 import { readRedis } from "./store";
-import { workerConnections } from "./workers";
 
 function durationSummary(durations: number[]) {
   durations.sort((a, b) => a - b);
@@ -83,7 +84,7 @@ function summary(id: string, state: State | "unknown", row: (string | null)[]) {
 
 async function readSnapshot(
   client: RedisClient,
-  { target, registry, prefix }: DashboardStore,
+  { registry, prefix }: DashboardStore,
   payloads: boolean,
   query: Selection,
 ) {
@@ -115,6 +116,7 @@ async function readSnapshot(
   const width = (rangeMinutes[range] * 60_000) / bucketCount;
   const [
     workers,
+    scheduleData,
     otherCounts,
     [
       selectedCounts,
@@ -130,7 +132,12 @@ async function readSnapshot(
       heldCount,
     ],
   ] = await Promise.all([
-    workerConnections(client, registry, prefix, target.database),
+    Promise.all(
+      registry.map(({ name }, index) =>
+        readWorkerLeases(client, queueKey(name), index === query.queue),
+      ),
+    ),
+    read<[number, Fields[]]>(schedules, [queueKey(selected.name) + "repeat"]).catch(() => null),
     Promise.all(
       registry.map((queue, index) =>
         index === query.queue
@@ -161,7 +168,8 @@ async function readSnapshot(
       totals,
       paused: !!values[states.length],
       oldestWaiting: values[states.length + 1] ?? null,
-      workers: workers?.[index] ?? null,
+      workerCount: workers[index]?.count ?? null,
+      workers: index === query.queue ? (workers[index]?.workers ?? null) : null,
     };
   });
   const jobs = page.map(([id, index, fields]) => summary(id, states[index - 1], fields));
@@ -210,7 +218,20 @@ async function readSnapshot(
     query.start === undefined
       ? null
       : { start: query.start, end: query.start + width, total: intervalTotal ?? 0 };
-  return { queues, jobs, job, time, activity, interval, heldCount };
+  const schedulers = scheduleData && {
+    total: scheduleData[0],
+    items: scheduleData[1].map(([id, next, name, every, pattern, timezone, iteration, limit]) => ({
+      id: id!,
+      nextAt: Number(next),
+      name,
+      every: Number(every) || null,
+      pattern,
+      timezone,
+      iteration: Number(iteration) || null,
+      limit: Number(limit) || null,
+    })),
+  };
+  return { queues, jobs, job, time, activity, interval, heldCount, schedulers };
 }
 
 export async function inspect(store: DashboardStore, payloads: boolean, query: Selection) {

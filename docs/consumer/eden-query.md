@@ -141,7 +141,42 @@ await queryClient.invalidateQueries(eden.messages.get.infiniteQueryFilter());
 
 A broad `queryFilter()` matches ordinary and infinite queries for its route/input. `queryFilter(input, { exact: true })` selects the ordinary query identity. `infiniteQueryFilter` selects infinite identities and supports initial-cursor selection. Native fields such as `type`, `exact`, and `predicate` remain usable as filter options.
 
-Keys include route/input/path-parameter identity, not backend origin or client-level credentials. Separate caches for different backends whose paths overlap, and clear or invalidate user-specific data when authentication changes. Use generated filters for route families and keys for specific ordinary/infinite identities.
+## Scope the cache to an account
+
+Keys include the route, input and path parameters. They do not automatically include the backend origin or client credentials. When sharing a cache across accounts, derive a proxy from the current identity. Use the same scoped proxy in components, loaders and mutation callbacks.
+
+```ts
+import { scopeEden } from "@prinpo/stack/query";
+
+import { eden, queryClient } from "./client";
+
+const scoped = scopeEden(eden, {
+  userId: session.userId,
+  organizationId: session.organizationId,
+  memberId: session.memberId,
+  permissions: [...session.permissions].sort(),
+});
+
+const messages = scoped.messages.get;
+await queryClient.prefetchQuery(messages.queryOptions({}));
+await queryClient.prefetchInfiniteQuery(
+  messages.infiniteQueryOptions(
+    {},
+    {
+      getNextPageParam: (page) => page.nextCursor ?? undefined,
+    },
+  ),
+);
+await queryClient.invalidateQueries(messages.queryFilter());
+```
+
+`scopeEden(proxy, scope)` takes a snapshot and returns a proxy with the same route types. It also works on prefixed clients and route branches. Calling it again replaces the scope. A route named `/scope` remains accessible as `eden.scope`. The scope only affects query cache identity. Requests, mutation keys and server authorization stay independent.
+
+An `EdenQueryScope` is a string or plain object containing JSON values. Nested object keys are sorted. Array order matters, so sort permission sets consistently. Use explicit `null` for absent values. Functions, `undefined`, non-finite numbers, cycles and class instances are rejected. Keep tokens, cookies and private data out of keys. Cache tools and persisted state may expose them.
+
+Ordinary and infinite options, keys and filters use one canonical string for the whole scope. TanStack's partial filter matching cannot confuse a subset of permissions with the full set. Generated unscoped filters select only unscoped entries. Keep the whole filter when invalidating or removing a route family. Passing only its raw key can drop predicate checks. Use `exact: true` for one complete key.
+
+On an account or permissions change, derive a fresh proxy and stop using the previous one's options. Cancel outstanding requests and remove sensitive cached data when the session ends. Scope keys do not clear old data, bind request credentials or prevent an application from displaying previous placeholder data.
 
 ## Infinite queries and cancellation
 
@@ -191,7 +226,9 @@ Use `createApiClient` for standard assembly. The retained lower-level exports su
 | `getQueryKey({ path, input?, pathParams?, type?, initialPageParam? })`     | Creates a connector key; `type` is `query`, `infinite`, or `any`. Use proxy helpers where possible to retain route typing.                    |
 | `getMutationKey({ path })`                                                 | Creates a connector mutation key from route/method path segments.                                                                             |
 
-`path` includes the HTTP method, for example `["api", "hello", "get"]`. Low-level query/infinite factories also accept `inputForKey` for skipped queries and ordered `pathParams` for dynamic-route identity. Their native Query options remain under `opts`; connector-owned fields such as query functions/keys are reserved.
+`path` includes the HTTP method, for example `["api", "hello", "get"]`. Low-level query/infinite factories also accept `inputForKey` for skipped queries and ordered `pathParams` for dynamic-route identity. Their native Query options remain under `opts`. The connector reserves query functions and keys.
+
+For custom composition, `createEdenOptionsProxy<App>({ client, scope })` binds a scope at construction. The low-level `getQueryKey`, `edenQueryOptions` and `edenInfiniteQueryOptions` helpers accept `scopeKey: edenScopeKey(scope)` for the same cache identity.
 
 For explicit React context composition, provide both the Query cache and Eden client:
 
@@ -225,7 +262,7 @@ All of these connector types are exported through `@prinpo/stack/query`:
 | Purpose                        | Types                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Factory and provider contracts | `CreateEdenOptionsProxyOptions`, `CreateEdenContextResult`, `EdenProviderProps`, `CreateEdenTanStackQueryResult`.                                                                                                                                                                                                                                                                                                                               |
-| Query keys                     | `GetQueryKeyOptions`, `GetMutationKeyOptions`, `EdenQueryKey`, `EdenMutationKey`, `EdenQueryKeyMeta`, `EdenQueryKeyPathParam`, `QueryType`.                                                                                                                                                                                                                                                                                                     |
+| Query keys                     | `GetQueryKeyOptions`, `GetMutationKeyOptions`, `EdenQueryKey`, `EdenMutationKey`, `EdenQueryKeyMeta`, `EdenQueryKeyPathParam`, `EdenQueryScope`, `QueryType`.                                                                                                                                                                                                                                                                                   |
 | Options/results                | `EdenQueryBaseOptions`, `EdenQueryOptions`, `EdenQueryOptionsResult`, `EdenMutationOptions`, `EdenMutationOptionsArgs`, `EdenMutationOptionsIn`, `EdenMutationOptionsOut`, `EdenMutationOptionsResult`, `EdenInfiniteQueryOptions`, `EdenInfiniteQueryOptionsArgs`, `EdenInfiniteQueryOptionsResult`.                                                                                                                                           |
 | Proxy and procedure decorators | `EdenOptionsProxy`, `DecoratedRouteMethods`, `DecorateRoute`, `DecorateRoutes`, `DecorateQueryProcedure`, `DecorateMutationProcedure`, `DecorateInfiniteQueryProcedure`, `ExtractRouteDef`, `ExtractCursorType`, `HasCursorInput`, `inferInput`, `inferOutput`, `inferError`.                                                                                                                                                                   |
 | Route/request inference        | `ExtractRoutes`, `GetRoute`, `RouteDefinition`, `ExtractPathParams`, `PathParamsToObject`, `HttpMethod`, `HttpQueryMethod`, `HttpMutationMethod`, `IsQueryMethod`, `IsMutationMethod`, `InferRouteInput`, `InferRouteMutationInput`, `InferRouteOutput`, `InferRouteOutputAll`, `InferRouteError`, `InferRouteBody`, `InferRouteHeaders`, `InferRouteOptions`, `InferRouteParams`, `InferRouteQuery`, `MutationRequestInput`, `EdenFetchError`. |

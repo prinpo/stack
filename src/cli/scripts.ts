@@ -5,7 +5,8 @@ import { delimiter, dirname, join } from "node:path";
 
 import type { StackConfig } from "../config/schema";
 
-import { stop } from "./tools";
+import { spawnBunProcess, stopProcessGroup as stop } from "../processes";
+import { runtimeFile } from "../runtime-files";
 
 function packageScripts(): Record<string, unknown> {
   if (!existsSync("package.json")) return {};
@@ -21,6 +22,11 @@ function findScript(scripts: Record<string, unknown>, name: string) {
   return Object.hasOwn(scripts, name) && typeof command === "string" ? command : undefined;
 }
 
+export function declaredEntry(standalone: StackConfig["standalone"], name: string) {
+  const entries = standalone?.entries;
+  return entries && Object.hasOwn(entries, name) ? entries[name] : undefined;
+}
+
 export function inspectLifecycleScripts(config: StackConfig) {
   const registered = Object.entries(config.scripts ?? {}).flatMap(([command, scripts]) =>
     Object.entries(scripts ?? {}).flatMap(([phase, name]) =>
@@ -28,11 +34,18 @@ export function inspectLifecycleScripts(config: StackConfig) {
     ),
   );
   if (!registered.length) return [];
-  const scripts = packageScripts();
-  return registered.map((script) => ({
-    ...script,
-    ready: findScript(scripts, script.name) !== undefined,
-  }));
+  let scripts: Record<string, unknown> | undefined;
+  return registered.map((script) => {
+    if (script.command === "start" || script.command === "worker") {
+      const path = declaredEntry(config.standalone, script.name);
+      if (path) {
+        runtimeFile(path);
+        return { ...script, ready: true };
+      }
+    }
+    scripts ??= packageScripts();
+    return { ...script, ready: findScript(scripts, script.name) !== undefined };
+  });
 }
 
 function scriptEnvironment(env: NodeJS.ProcessEnv, name: string, command: string) {
@@ -58,19 +71,16 @@ export async function runLifecycleScript(
   phase: string,
   env: NodeJS.ProcessEnv,
   signal?: AbortSignal,
+  standalone?: StackConfig["standalone"],
 ): Promise<number> {
   if (!name) return 0;
   if (signal?.aborted) return Number(signal.reason);
   const label = `${phase} script ${JSON.stringify(name)}`;
   try {
-    const command = findScript(packageScripts(), name);
-    if (command === undefined) throw new Error("Missing from package.json scripts");
-    // Run exactly the registered command. Bun run would invoke its implicit pre/post companions.
-    const child = spawn("/bin/sh", ["-c", command], {
-      detached: true,
-      env: scriptEnvironment(env, name, command),
-      stdio: "inherit",
-    });
+    const entry = declaredEntry(standalone, name);
+    const child = entry
+      ? spawnBunProcess([runtimeFile(entry, "dist/server")], { ...env, _STACK_DATABASE_BUILT: "1" })
+      : spawnPackageScript(name, env);
     const exited = new Promise<number>((done, reject) => {
       child.once("error", reject);
       child.once("close", (code, cause) =>
@@ -107,4 +117,15 @@ export async function runLifecycleScript(
     console.error(`${label}: ${error instanceof Error ? error.message : String(error)}`);
     return 1;
   }
+}
+
+function spawnPackageScript(name: string, env: NodeJS.ProcessEnv) {
+  const command = findScript(packageScripts(), name);
+  if (command === undefined) throw new Error("Missing from package.json scripts");
+  // Run exactly the registered command. Bun run would invoke its implicit pre/post companions.
+  return spawn("/bin/sh", ["-c", command], {
+    detached: true,
+    env: scriptEnvironment(env, name, command),
+    stdio: "inherit",
+  });
 }

@@ -57,7 +57,7 @@ export const app = new Elysia().use(logging).use(orders);
 
 Global scope propagates hooks, and Elysia deduplicates the shared plugin. Local registration supplies module TypeScript visibility. Configure one instance per application: independently constructing same-name plugins with different options reinitializes evlog's process-wide settings.
 
-`logger()` initializes evlog and installs request logging and HTTP error handling. No configuration file or external service is required. `LoggerOptions` extends native `EvlogConfig` with `persistence` and an `errors` map for `NOT_FOUND`, `PARSE`, and `UNKNOWN`. Pass native evlog configuration, including `include`, `exclude`, `routes`, `sampling`, `redact`, `enrich`, `drain`, and `extends`. All requests are logged by default. Context `log` is the native request logger; accumulate fields with `log.set()` instead of emitting a second request event.
+`logger()` initializes evlog and installs request logging and HTTP error handling. No configuration file or external service is required. `LoggerOptions` extends native `EvlogConfig` with `persistence`, `rawValidationErrors`, and an `errors` map for `NOT_FOUND`, `PARSE`, and `UNKNOWN`. Pass native evlog configuration, including `include`, `exclude`, `routes`, `sampling`, `redact`, `enrich`, `drain`, and `extends`. All requests are logged by default. Context `log` is the native request logger; accumulate fields with `log.set()` instead of emitting a second request event.
 
 Native utilities for scripts, jobs, and immediate logging remain available from `@prinpo/stack/logger`, including `initLogger`, `log`, `createLogger`, `createError`, and `parseError`. This Elysia adapter provides its request logger through context; upstream framework-specific async accessors are not bound to it.
 
@@ -118,9 +118,36 @@ Supply `mutationCache` through native QueryClient options, such as `createApiCli
 
 This is structural recognition, not proof of evlog provenance. Status 503 alone cannot distinguish server failures from unknown-valued transport failures. Overlapping optional codes require further narrowing. Native `parseError()` does not directly unwrap Eden's envelope; use the guard to access `value`.
 
+## Validation logs
+
+By default, Stack replaces native Elysia validation errors and [Forms](forms.md) failures with a short diagnostic before sending them to evlog. This applies in every environment. The following fields are from a request that failed body validation.
+
+```json
+{
+  "path": "/orders/:id",
+  "status": 422,
+  "error": {
+    "name": "ValidationError",
+    "message": "Validation failed",
+    "code": "VALIDATION",
+    "status": 422,
+    "data": { "source": "body", "fields": [["items", 0, "quantity"]] }
+  }
+}
+```
+
+- `status` records the final HTTP status. If a handler wraps a validation error in another failure, `error.status` describes the validation error. The log omits the entire wrapper, including messages, stack, causes, and internal data.
+- `error.data.source` identifies the input or response under validation. For native TypeBox errors, Stack checks the first reported path against declared object properties and array indices. Unknown keys and unverified Standard Schema paths are omitted. Stack does not rerun validators to collect more paths. Forms uses `INVALID_FORM` and the field paths approved for its public response.
+- Malformed input and unexpected errors before `beforeHandle` can include submitted values. Stack records a generic `PARSE` or `UNKNOWN` diagnostic for these failures. A normal route miss retains its usual diagnostics.
+- The event and evlog callbacks use the route pattern, or `/` when unavailable, and a generated request ID. Stack omits the actual URL, query, and request headers. Filters and service overrides still match the original pathname. At request start, before validation completes, plugins see `/`, a generated ID, and no headers. For ordinary requests, the final event uses the actual pathname and honors `x-request-id`. Enrichers and drains receive evlog-filtered headers on those requests.
+
+**HTTP responses are separate.** Native Elysia validation responses may contain submitted values. Use Forms to return only approved paths and issue codes. Application code controls data added explicitly through `log.set()`, `log.error()`, plugins, and other logging calls. Keep submitted values out of those fields.
+
+For local debugging with synthetic input, `logger({ rawValidationErrors: true, persistence: false })` allows raw native diagnostics only when both `NODE_ENV` and the effective logger environment are `development`. This can expose input in the console and custom drains. Forms still projects its errors.
+
 ## Framework errors and serving
 
-Native returned or thrown `status(...)` responses keep their statuses and bodies. Native validation responses remain intact unless a route opts into [form responses](forms.md). Form validation projects approved fields and codes before logging. Native Elysia validation messages can include submitted data. Customize other failures with a static map:
+Native returned or thrown `status(...)` responses keep their statuses and bodies. Customize other failures with a static map:
 
 ```ts
 logger({
@@ -133,7 +160,7 @@ logger({
 });
 ```
 
-The categories retain HTTP 404, 400, and 500. Unexpected failures use a generic public message while original diagnostics remain in logs. `VALIDATION` rewriting is deferred. Explicit evlog errors are recognized first, so an application code of `NOT_FOUND` remains an application failure.
+The categories retain HTTP 404, 400, and 500. Unexpected handler failures use a generic public message while original diagnostics remain in logs, subject to the validation protections above. Explicit evlog errors are recognized first, so an application code of `NOT_FOUND` remains an application failure.
 
 The toolkit adapter emits one event with the final ordinary HTTP response status. `serveApp` resolves SPA navigation through a fallback route, preserving API/asset misses and application failures. Filtering and sampling affect logging, not the error response contract.
 

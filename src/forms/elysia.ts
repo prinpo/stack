@@ -1,16 +1,25 @@
 import type { StaticDecode } from "@sinclair/typebox";
 
+import { TransformDecodeError } from "@sinclair/typebox/value";
 import {
   ElysiaCustomStatusResponse,
   type Static,
   type TSchema,
+  ValidationError,
   getSchemaValidator,
   t,
 } from "elysia";
-import { applySchemaDefaults, hasType } from "elysia/schema";
+import { applySchemaDefaults } from "elysia/schema";
 
-import { type FormErrorBody, type FormIssue, type StandardSchemaV1, formIssues } from "../forms";
+import {
+  type FormErrorBody,
+  type FormField,
+  type FormIssue,
+  type StandardSchemaV1,
+  formIssues,
+} from "../forms";
 import { typeBoxIssues } from "./typebox";
+import { hasUploadSchema, uploadIssues } from "./uploads";
 
 const response = {
   422: t.Object({
@@ -65,55 +74,77 @@ function isStandard(schema: StandardSchemaV1 | TSchema): schema is StandardSchem
 }
 
 function typeBoxValidator(schema: TSchema) {
-  if (hasType("File", schema) || hasType("Files", schema)) {
-    throw new TypeError("Use native Elysia body validation for File and Files schemas");
-  }
+  const hasUploads = hasUploadSchema(schema);
   const validator = getSchemaValidator(schema, { normalize: "typebox" });
-  return (input: unknown) => {
+  return async (input: unknown) => {
     const clean = validator.Clean?.(input) ?? input;
     const value = validator.hasDefault ? applySchemaDefaults(validator, clean) : clean;
     if (!validator.Check(value)) {
       return { issues: typeBoxIssues(validator.Errors(value), value, issueLimit) };
     }
-    return { value: validator.Decode(value) };
+    if (hasUploads) {
+      const issues = await uploadIssues(schema, value, issueLimit);
+      if (issues.length) return { issues };
+    }
+    try {
+      return { value: validator.Decode(value) };
+    } catch (error) {
+      // Numeric and similar Elysia coercions validate their decoded value.
+      // Keep arbitrary transform exceptions on the scrubbed 500 path.
+      if (
+        !(error instanceof TransformDecodeError) ||
+        !(error.error instanceof ValidationError) ||
+        error.error.type !== "property" ||
+        !error.error.valueError
+      )
+        throw error;
+      const issue = error.error.valueError;
+      const path = error.path.replaceAll("~", "~0") + issue.path;
+      return { issues: typeBoxIssues([{ ...issue, path }], value, issueLimit) };
+    }
   };
 }
 
-type Index = number | NumberConstructor;
-// Keep recursive schemas finite while accepting deeper declared paths.
-type FieldPath<T, Depth extends unknown[] = []> = Depth["length"] extends 5
-  ? readonly (string | Index)[]
-  : unknown extends T
-    ? readonly (string | Index)[]
-    : T extends readonly (infer Item)[]
-      ? readonly [Index] | readonly [Index, ...FieldPath<Item, [...Depth, unknown]>]
-      : T extends object
-        ? {
-            [K in keyof T & string]:
-              | readonly [K]
-              | readonly [K, ...FieldPath<T[K], [...Depth, unknown]>];
-          }[keyof T & string]
-        : never;
+type PublicField<T> = FormField<T, number | NumberConstructor>;
+type Source = "body" | "query" | "params";
+type FormOptions<K extends Source, I, O> = { [P in K]: StandardSchemaV1<I, O> } & {
+  response: typeof response;
+};
 
-type PublicField<T> = T extends unknown
-  ? (unknown extends T ? string : keyof T & string) | FieldPath<T>
-  : never;
+function formOptions<K extends Source>(source: K) {
+  function options<I, O>(
+    schema: StandardSchemaV1<I, O>,
+    fields: readonly NoInfer<PublicField<I>>[],
+  ): FormOptions<K, I, O>;
+  function options<S extends TSchema>(
+    schema: S,
+    fields: readonly NoInfer<PublicField<Static<S>>>[],
+  ): FormOptions<K, Static<S>, StaticDecode<S>>;
+  function options(schema: StandardSchemaV1 | TSchema, fields: readonly Field[]) {
+    return { response, [source]: formValidator(source, schema, fields) } as FormOptions<
+      K,
+      unknown,
+      unknown
+    >;
+  }
+  return options;
+}
 
-type FormOptions<I, O> = { body: StandardSchemaV1<I, O>; response: typeof response };
+/** Only declared fields can appear in the public 422. */
+export const formBody = formOptions("body");
+export const formQuery = formOptions("query");
+export const formParams = formOptions("params");
 
-/** Elysia route options for a form. Only declared fields can appear in the public 422. */
-export function formBody<I, O>(
-  schema: StandardSchemaV1<I, O>,
-  fields: readonly NoInfer<PublicField<I>>[],
-): FormOptions<I, O>;
-export function formBody<S extends TSchema>(
-  schema: S,
-  fields: readonly NoInfer<PublicField<Static<S>>>[],
-): FormOptions<Static<S>, StaticDecode<S>>;
-export function formBody(
+// Logger metadata stays out of the public response and serialized errors.
+function withSource<T extends object>(error: T, source: Source) {
+  return Object.defineProperty(error, "formSource", { value: source });
+}
+
+function formValidator(
+  source: Source,
   schema: StandardSchemaV1 | TSchema,
   fields: readonly Field[],
-): FormOptions<unknown, unknown> {
+): StandardSchemaV1 {
   const standard = isStandard(schema) ? schema["~standard"] : undefined;
   const validate = isStandard(schema)
     ? async (input: unknown, options?: StandardSchemaV1.Options) => {
@@ -123,23 +154,21 @@ export function formBody(
       }
     : typeBoxValidator(schema);
   return {
-    response,
-    body: {
-      "~standard": {
-        version: 1,
-        vendor: "typebox",
-        ...standard,
-        async validate(input, options) {
-          let result;
-          try {
-            result = await validate(input, options);
-          } catch {
-            // Validators can throw messages and causes containing secrets.
-            throw new Error("Form validation failed");
-          }
-          if (result.issues) throw new InvalidForm(422, project(result.issues, fields));
-          return { value: result.value };
-        },
+    "~standard": {
+      version: 1,
+      vendor: "typebox",
+      ...standard,
+      async validate(input, options) {
+        let result;
+        try {
+          result = await validate(input, options);
+        } catch {
+          // Validators can throw messages and causes containing secrets.
+          throw withSource(new Error("Form validation failed"), source);
+        }
+        if (result.issues)
+          throw withSource(new InvalidForm(422, project(result.issues, fields)), source);
+        return { value: result.value };
       },
     },
   };

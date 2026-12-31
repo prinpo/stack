@@ -176,3 +176,28 @@ if detail then
 end
 ${activity}
 return {totals, page, position, detail or {}, events, logCount, logs, buckets, durations, intervalTotal, heldCount}`;
+
+// BullMQ 6 stores scheduler IDs and their next timestamps in the repeat index.
+// Fetch a bounded metadata projection, never the template data or options.
+export const schedules = `
+local key = KEYS[1]
+local entries = redis.call("ZRANGE", key, 0, 49, "WITHSCORES")
+local rows = {}
+for i = 1, #entries, 2 do
+  local id = entries[i]
+  if #id <= 512 then
+    local hash = key .. ":" .. id
+    if redis.call("TYPE", hash).ok == "hash" then
+      local row = {id, entries[i+1]}
+      for _, field in ipairs({"name", "every", "pattern", "tz", "ic", "limit"}) do
+        if redis.call("HSTRLEN", hash, field) <= 512 then
+          table.insert(row, redis.call("HGET", hash, field))
+        else
+          table.insert(row, false)
+        end
+      end
+      table.insert(rows, row)
+    end
+  end
+end
+return {redis.call("ZCARD", key), rows}`;

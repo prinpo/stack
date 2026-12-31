@@ -10,6 +10,7 @@ import { generateVite } from "../generate-vite";
 import { command } from "./command";
 import { documentedExample } from "./documentation";
 import { validateInitializer } from "./initializer";
+import { validateWorkspace } from "./workspace";
 
 export { command } from "./command";
 
@@ -229,7 +230,11 @@ try {
     await rm(join(consumer, "src/denied.ts"));
     await readFile(join(consumer, "dist/client/index.html"));
     command([join(consumer, "node_modules/.bin/tsc"), "--noEmit"], consumer, env);
-    await validateDatabaseConsumer(consumer, cli, env);
+    await validateDatabaseConsumer(consumer, cli, {
+      ...env,
+      DATABASE_URL: "sqlite://consumer.sqlite",
+    });
+    await validateWorkspace(tarball, version);
   } finally {
     await rm(consumer, { recursive: true, force: true });
   }

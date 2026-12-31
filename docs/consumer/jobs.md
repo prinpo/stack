@@ -50,6 +50,35 @@ Accept any Standard Schema v1 validator, including asynchronous validators and t
 
 Configure a queue with `worker: { concurrency: ENV.JOBS_CONCURRENCY }`. The example declares this positive integer in Varlock with a default of four. Each worker replica has its own concurrency limit. Queue `options` carries native queue settings, including `defaultJobOptions`. BullMQ's shallow option merge applies queue defaults first, then job `defaults`, then submission options.
 
+## Recurring jobs
+
+Use stable scheduler IDs as keys in `schedules`. The job name selects the schema for `input`, including when the handler receives a transformed value.
+
+```ts
+export default defineQueue("utilities", {
+  jobs: { formatMessage },
+  schedules: {
+    hourly: { job: "formatMessage", input: { text: "Hourly" }, every: 3_600_000 },
+    weekday: {
+      job: "formatMessage",
+      input: { text: "Morning" },
+      cron: "0 9 * * 1-5",
+      timezone: "Europe/Warsaw",
+      options: { attempts: 3 },
+    },
+  },
+  retireSchedules: ["old-morning"],
+});
+```
+
+Choose one cadence per ID. `every` takes a positive integer in milliseconds. BullMQ can run the first occurrence immediately. `cron` uses BullMQ's cron parser, with an optional `timezone` defaulting to UTC. The next occurrence is scheduled as the previous one starts processing. A busy or stopped queue can miss ticks. Make business writes safe to repeat.
+
+The worker checks all declarations and validates each JSON input before applying changes. Each replica upserts the same native BullMQ Job Schedulers before starting consumption. Producers and `stack worker --check` leave schedulers untouched. Queue defaults, job defaults and schedule `options` merge in that order. BullMQ controls occurrence IDs and timing. Omit `jobId`, `delay`, `deduplication` and `repeat` from all three levels for scheduled jobs. The runtime's `generateJobId` callback applies to ordinary submissions.
+
+IDs are nonempty strings without `:`, scoped to the native queue and prefix. Updating a declaration reuses its ID. Omitting it leaves the scheduler in Redis. To remove it, drop the declaration and list its ID in `retireSchedules`. Keep that entry until all old replicas have been replaced and the removal has succeeded. Older replicas starting with the previous declaration can recreate it. Retirement does not cancel active work. Keep handlers compatible with outstanding jobs.
+
+Each upsert or removal is independent. A failed start can leave earlier changes applied, and a timed-out Redis command can still take effect. Retry with the same IDs and inspect native schedules through `runtime.native("utilities").queue.getJobSchedulers()` or the [jobs dashboard](jobs-dashboard.md).
+
 ## Queue registry and worker entry
 
 Keep one directory per queue, with a job definition per file. Export all queues and their shared connection options from one module:
@@ -84,6 +113,27 @@ Keep the import of `./jobs` inside the loader so `startJobsWorker` can validate 
 | Production  | Supervise `stack start` for HTTP and `stack worker` for each worker replica. A worker-only build needs just `stack worker`. Apply database migrations before starting production workers. |
 
 `stack worker --check` opens a fresh worker runtime with the selected deployment configuration, initializes Redis and handlers, then closes its resources before fetching jobs. Use it as a deployment preflight. Run `bunx --no-install stack jobs dashboard` from the source app to [monitor queues, workers and job progress](jobs-dashboard.md). See [CLI commands and profiles](cli.md#lifecycle-and-profiles).
+
+### Worker startup hooks
+
+```ts
+await startJobsWorker(() => import("./jobs"), {
+  loadTimeoutMs: 10_000,
+  async preflight({ signal }) {
+    const response = await fetch("https://internal.example/ready", { signal });
+    if (!response.ok) throw new Error("Worker dependency unavailable");
+  },
+  async setup({ queue }) {
+    await queue("utilities").setGlobalConcurrency(8);
+  },
+});
+```
+
+The loader, `preflight` and `setup` receive `{ check, signal, resources }`. The loader runs after environment resolution. `loadTimeoutMs` bounds those two steps together and defaults to 10,000 ms. The registry's `startupTimeoutMs` then covers Redis readiness, handler initialization, schedule validation, both hooks and scheduler registration together. Throw to fail startup. Pass the signal to cancellable work and register cleanup immediately on the shared `AsyncDisposableStack` in `resources`. Cleanup runs in reverse order after a failed start or worker shutdown. A timeout ends Stack's wait. Application code must cooperate with cancellation and release resources acquired after disposal.
+
+Stack runs `preflight` after Redis, handlers and schedule validation are ready. Keep the loader, handler initialization, validators and preflight read-only because checks run them too. A successful `--check` closes the host and exits before queue metadata writes, setup, scheduler changes, consumption or statements after `await startJobsWorker(...)`.
+
+Real workers then run `setup` once per replica. Its additional `queue(alias)` helper returns a connected native queue for idempotent application setup. The typed producer client becomes available after setup and scheduler registration. Use the hooks for work that must finish before the first handler starts.
 
 ## Shared setup and startup
 
@@ -234,6 +284,8 @@ try {
 }
 ```
 
+Read `runtime.state` to distinguish `idle`, `starting`, `ready`, `closing` and `closed`. The loader and startup hooks share `runtime.signal`, which aborts as shutdown begins. Each active handler has a separate signal that stays live through graceful drain. If SIGINT or SIGTERM interrupts startup, the standalone worker cleans up and exits with status 130 or 143 respectively. Cleanup failure yields status 1. Code after `await startJobsWorker(...)` only runs on a successful consuming start.
+
 Start and close are idempotent. A closed runtime cannot restart. Stack owns connections created from options; native caller-owned clients retain their native ownership and must be closed by the application. For native Elysia hosts outside `startServer`, import `startJobs` and `stopJobs` from `@prinpo/stack/jobs/elysia`. Explicitly `await startJobs(app)` before listening and `await stopJobs(app)` before closing other job dependencies. Elysia stop hooks initiate cleanup, but native Elysia does not await asynchronous stop hooks; explicit awaited cleanup is needed when coordinating resources yourself.
 
 Stack owns `JOBS_SHUTDOWN_TIMEOUT_MS`, a nonnegative integer defaulting to `30000`; `0` skips draining. Application environment profiles can override it. The standalone `shutdownTimeoutMs` option overrides that setting. Shutdown stops new submissions from outside the runtime and stops fetching new jobs. Admitted handlers running in the worker host can still enqueue follow-up work through their runtime during the grace period. Stack waits for active attempts to persist their outcome, then closes resources. Outstanding `run` calls reject when the runtime closes, releasing their completion listeners and timers. On grace expiry it aborts active handler signals and force-closes owned connections; JavaScript handlers must cooperate with cancellation to stop their application work.
@@ -248,7 +300,7 @@ A Redis `error` event alone still goes through `onError` and allows reconnection
 
 Put Redis in `docker-compose.dev.yml` with a `redis-cli ping` healthcheck. Existing `stack dev` starts Compose and waits before application startup; the jobs runtime then checks its actual configured connection. Production requires a separately provisioned datastore and also gates HTTP on jobs readiness. The full-stack example demonstrates healthchecked Redis, application-owned connection settings, custom phases, `add`, `run`, and checked retrieval.
 
-Bulk helpers, schedulers, typed flows, browser submission/subscriptions, and rich-value codecs are deferred. Native BullMQ exports remain available for advanced application-owned integration. See the [BullMQ guides](https://docs.bullmq.io/guide/) and [Standard Schema specification](https://standardschema.dev/) for upstream contracts.
+Bulk helpers, typed flows, browser submission/subscriptions, and rich-value codecs are deferred. Native BullMQ exports remain available for advanced application-owned integration. See the [BullMQ guides](https://docs.bullmq.io/guide/) and [Standard Schema specification](https://standardschema.dev/) for upstream contracts.
 
 ## Shared job context
 
@@ -329,10 +381,23 @@ The full-stack saveMessage job injects Drizzle, keys results by operationId, ups
 
 ## Monitor queues and workers
 
-Run `bunx --no-install stack jobs dashboard` from the source application for read-only inspection with payloads hidden. Open the full private link and select a queue to inspect retained jobs, activity and worker connections. Pass `--actions` to [manage individual jobs](jobs-dashboard.md#manage-one-job). Add `--payloads` to view sensitive data and enable editing and cloning.
+For older Stack replicas or a direct BullMQ `new Worker(...)`, follow the [0.2.0 worker upgrade](upgrades/0.2.0.md#upgrade-bullmq-workers) before relying on worker counts.
+
+```ts
+const health = await jobs.utilities.health({ timeoutMs: 1000 });
+if (health.ok) {
+  console.log(health.workers, health.backlog, health.waitingAgeMs);
+} else {
+  console.warn(health.error);
+}
+```
+
+Both the registered client and `runtime.client` expose this bounded snapshot. The default timeout is 2,000 ms. The worker count covers unexpired heartbeats from Stack consumers. Reporting begins after startup checks, setup and scheduler registration. Native BullMQ workers and older Stack versions do not publish heartbeats. An available queue can have zero workers. A null worker count means discovery was unavailable. Decide how backlog, processing progress and worker visibility affect your application's readiness. A timeout or connection failure returns `{ ok: false, error: "timeout" | "unavailable" }`.
+
+Run `bunx --no-install stack jobs dashboard` from the source application for read-only inspection with payloads hidden. Open the full private link and select a queue to inspect retained jobs, activity and worker heartbeats. Pass `--actions` to [manage individual jobs](jobs-dashboard.md#manage-one-job). Add `--payloads` to view sensitive data and enable editing and cloning.
 
 For [automatic startup](jobs-dashboard.md#start-with-dev-or-preview), set `jobsDashboard: { dev: true, preview: true }` in `stack.config.ts`. Dev enables both permissions by default. Preview enables neither. Both commands use the source registry and local Redis.
 
-Stack workers publish their ID, host, PID, start time, concurrency and optional service label through their Redis client name. Set `STACK_WORKER_SERVICE` or supply `DOCKER_SERVICE_NAME` in the worker environment to [identify replicas](jobs-dashboard.md#identify-a-worker). The connection history shows what the dashboard observed in this tab. Check job progress and failures as well when diagnosing a stalled queue.
+Stack workers renew a queue-local heartbeat every five seconds. A crashed worker can remain visible for 15 seconds. Set `STACK_WORKER_SERVICE` and `STACK_WORKER_VERSION` in the worker environment to [identify replicas](jobs-dashboard.md#identify-a-worker) during a rollout. Check the [Redis permissions](jobs-dashboard.md#access-and-limits) before enabling alerts. A heartbeat confirms that a worker recently reported. Use job progress, backlog and failures to assess throughput.
 
 For authorized production inspection, keep the UI on your workstation and follow the [remote Redis setup](jobs-dashboard.md#connect-to-a-remote-deployment). The full-stack example also has a separate opt-in QueueDash Compose profile for submitting demo jobs.

@@ -9,7 +9,7 @@ import { Input } from "../ui/input";
 import { Hint, type Queue, count, duration } from "./common";
 
 export function blocked(q: Queue) {
-  return !q.paused && q.workers?.length === 0 && (q.totals.wait > 0 || q.totals.prioritized > 0);
+  return !q.paused && q.workerCount === 0 && (q.totals.wait > 0 || q.totals.prioritized > 0);
 }
 
 export function QueueList({
@@ -38,16 +38,16 @@ export function QueueList({
       <nav aria-label="Queues">
         {data.queues.map((q, i) => {
           if (!q.name.toLowerCase().includes(search.toLowerCase())) return null;
-          const workers = q.workers?.length;
+          const workers = q.workerCount;
           const pending = q.totals.wait + q.totals.prioritized + q.totals.paused;
           const label = q.paused
             ? "Paused"
-            : workers === undefined
+            : workers === null
               ? "Workers unknown"
               : !workers
                 ? blocked(q) || q.totals.active || q.totals.delayed
-                  ? "No workers"
-                  : "Idle · No workers"
+                  ? "No heartbeats"
+                  : "Idle · No heartbeats"
                 : workers + " worker" + (workers === 1 ? "" : "s");
           const age = q.oldestWaiting ? duration(data.time - q.oldestWaiting) : null;
           return (

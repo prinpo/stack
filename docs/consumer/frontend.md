@@ -40,14 +40,16 @@ This static import works in Node-based Vite+ task planning and Bun app commands.
 
 `StackOptions` exposes:
 
-| Option               | Behavior                                                                                                                                          |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `api: true`          | Resolve the development backend target from Stack's server environment; default namespace `/api`. Wildcard listen hosts connect through loopback. |
-| `api: { target }`    | Proxy to an explicit backend origin, skipping managed target resolution.                                                                          |
-| `api: { prefix }`    | Reserve and proxy that API namespace; the request path is forwarded unchanged. Keep server routes and production serving aligned.                 |
-| `api: { serverEnv }` | Select a custom server schema directory when resolving the managed development target.                                                            |
-| `router`             | Native TanStack Router plugin configuration except `target`, which Stack fixes to React. Automatic code splitting defaults to enabled.            |
-| `react`              | Native `@vitejs/plugin-react` options.                                                                                                            |
+| Option                        | Behavior                                                                                                                                          |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `api: true`                   | Resolve the development backend target from Stack's server environment; default namespace `/api`. Wildcard listen hosts connect through loopback. |
+| `api: { target }`             | Proxy to an explicit backend origin, skipping managed target resolution.                                                                          |
+| `api: { prefix }`             | Reserve and proxy that API namespace; the request path is forwarded unchanged. Keep server routes and production serving aligned.                 |
+| `api: { routes }`             | Forward additional exact paths and namespaces to the same backend as the API prefix.                                                              |
+| `api: { serverEnv }`          | Select a custom server schema directory when resolving the managed development target.                                                            |
+| `importProtection.serverOnly` | Add file globs to the built-in browser import restrictions.                                                                                       |
+| `router`                      | Native TanStack Router plugin configuration except `target`, which Stack fixes to React. Automatic code splitting defaults to enabled.            |
+| `react`                       | Native `@vitejs/plugin-react` options.                                                                                                            |
 
 The preset uses `src/` as Vite's root, with these defaults:
 
@@ -63,6 +65,27 @@ The preset uses `src/` as Vite's root, with these defaults:
 
 Native Vite options remain available. Keep `dist/client/` for the standard Stack CLI production lifecycle; lower-level custom deployments own any alternate output layout. Environment schema discovery remains application-relative despite Vite's `src/` root. Read [environment guidance](env.md) before adding browser configuration; the preset already installs Stack's environment plugin.
 
+## Additional backend routes
+
+Use `api.routes` for backend endpoints outside the API prefix. For example, an authentication app can serve its login page and callbacks through the same development origin.
+
+```ts
+stack({
+  api: {
+    routes: ["/login", "/logout", "/authorize", "/health", "/internal/*"],
+  },
+});
+```
+
+The default `/api` namespace stays active. Set `api.prefix` to change it. All paths share the session's managed target, including the private port used with Portless and during backend restarts. An explicit `api.target` applies to every route.
+
+| Rule          | Forwarded to the backend                                | Handled by Vite                     |
+| ------------- | ------------------------------------------------------- | ----------------------------------- |
+| `/login`      | `/login`, `/login?next=%2Fcart`                         | `/login/`, `/login/help`, `/logins` |
+| `/internal/*` | `/internal`, `/internal/`, `/internal/jobs/1?full=true` | `/internals`, `/internal-tools`     |
+
+Use literal, non-root paths starting with `/`. Only a final `/*` has wildcard meaning. Leave queries and fragments out of the rules. Requests keep their original path and query string. This is a Vite development setting. Register the corresponding routes on the [production backend](backend.md) and route them to that backend if you deploy the SPA separately.
+
 ## Browser import protection
 
 The `stack()` preset rejects server runtime imports by default, including in frontend-only apps. Development checks modules as Vite processes them, including hot updates. A lazy route may first report an error when you visit it. Run `bun run build` to check all reachable chunks, including split route components and web workers.
@@ -72,8 +95,21 @@ Stack follows Vite resolution through aliases, linked workspace source, re-expor
 - Application and workspace `src/server/` trees, `src/server.ts` and files such as `billing.server.ts` or `mail.server.tsx`. Only the final suffix before the extension marks a file. A flat route such as `admin.server.status.tsx` remains valid.
 - Files under `env/server/` and the server schema path selected with `api.serverEnv`.
 - Generated files under `src/env-gen/` except local accessors declared by the app's public [client schema](env.md). Custom client filenames work. Use the client accessor for public settings.
-- Server and tooling imports from Stack, including `/server`, `/openapi`, `/database` and its subpaths, `/jobs` (including `/jobs/client`), server auth and logger APIs, `/email` and its adapters, `/forms/elysia`, `/browser-log`, `/env/server`, `/env/defaults`, `/env/vite`, `/i18n/server`, `/config` and `/vite`. Use browser exports such as `@prinpo/stack/client`, `/query`, `/env`, `/auth/client`, `/auth/react`, `/logger/client`, `/forms`, `/forms/zod` and `/forms/typebox`.
+- Server and tooling imports from Stack, including `/server`, `/assets`, `/readiness`, `/openapi`, `/database` and its subpaths, `/jobs` (including `/jobs/client`), server auth APIs (including `/auth/api`, `/auth/cookies` and `/auth/social-providers`), server logger APIs, `/email` and its adapters, `/forms/elysia`, `/browser-log`, `/env/server`, `/env/defaults`, `/env/vite`, `/i18n/server`, `/config` and `/vite`. Use browser exports such as `@prinpo/stack/client`, `/query`, `/env`, `/auth/client`, `/auth/react`, `/logger/client`, `/forms`, `/forms/zod` and `/forms/typebox`.
 - Bun and Node built-ins imported by application code.
+
+To protect additional directories or files, add positive file globs in the app's preset.
+
+```ts
+stack({
+  api: true,
+  importProtection: {
+    serverOnly: ["src/engine/**", "src/importer/**", "packages/*/src/private/**"],
+  },
+});
+```
+
+Stack matches resolved file paths relative to the application root and the workspace root detected by Vite. In `apps/reports`, `src/engine/**` protects the app's engine and `packages/*/src/private/**` protects matching files in sibling workspace packages. You can also use an app-relative path such as `../../packages/data/src/**/*.secret.ts`. Use filesystem paths even when an import uses an alias or package name. These rules extend the defaults in development and production, including browser workers. An empty list keeps all built-in checks.
 
 For example, a barrel that re-exports both a form schema and a server handler can produce this error even when the UI only uses the schema.
 

@@ -5,25 +5,42 @@ import { relative } from "node:path";
 const cliTests = [
   "auth-cli",
   "browser-log-dev",
+  "build-cli",
   "cli",
   "cli-compose",
   "cli-init",
+  "cli-upgrade",
   "database",
+  "database-diagnostics",
   "jobs-dashboard",
   "jobs-dashboard-ui",
   "jobs-lifecycle",
   "jobs-workers",
+  "runtime-entries",
+  "server-production",
+  "verify",
+  "workspace-dev",
 ];
 const envTests = ["env-build", "env-files", "env-runtime", "env-server", "env-vite"];
 const viteTests = ["browser-log-dev", "env-vite", "import-protection", "vite", "vite-cleanup"];
-const jobsTests = ["jobs", "jobs-dashboard", "jobs-lifecycle", "jobs-regressions", "jobs-workers"];
+const jobsTests = [
+  "jobs",
+  "jobs-dashboard",
+  "jobs-heartbeat",
+  "jobs-lifecycle",
+  "jobs-regressions",
+  "jobs-resilience",
+  "jobs-schedules",
+  "jobs-startup",
+  "jobs-workers",
+];
 
 // These tests read inputs at runtime or start another process. Match specific inputs first.
 const runtimeInputs: [RegExp, string[]][] = [
   [/^tests\/fixtures\/packed-mail\.ts$/, ["package-release"]],
   [/^tests\/test-utils\/smtp\.ts$/, ["email-smtp", "package-release"]],
   [
-    /^src\/cli\/(?:jobs-dashboard\/|jobs\.ts$|standalone(?:-imports)?\.ts$)/,
+    /^src\/cli\/(?:jobs-dashboard\/|jobs\.ts$|standalone(?:-imports)?\.ts$|import-(?:graph|expressions)\.ts$)/,
     [...cliTests, "package-release"],
   ],
   [/^src\/cli\/compose\.ts$/, ["cli-compose"]],
@@ -31,24 +48,24 @@ const runtimeInputs: [RegExp, string[]][] = [
   [/^src\/cli\/init(?:\.ts$|\/)/, ["cli-init", "package-release"]],
   [/^src\/cli\/auth(?:-schema)?\.ts$/, ["auth-cli", "cli"]],
   [
-    /^src\/cli\/|^src\/(?:build-manifest|config|files|processes|project-layout)\.ts$|^src\/config\//,
+    /^src\/cli\/|^src\/(?:assets|runtime-files|build-manifest|config|files|processes|project-layout)\.ts$|^src\/config\//,
     cliTests,
   ],
   [/^src\/env(?:\.ts$|\/)|^scripts\/probe-varlock\.ts$/, [...envTests, ...cliTests]],
   [
-    /^src\/(?:server|serve-app|spa|start-server|start-frontend|api-prefix)\.ts$/,
+    /^src\/(?:server|serve-app|spa|static-assets|client-files|start-server|start-frontend|api-prefix)\.ts$/,
     ["auth-startup", ...envTests, ...cliTests],
   ],
   [
-    /^src\/(?:vite(?:-tooling)?|import-protection|router-generator|react)\.tsx?$|^scripts\/generate-vite\.ts$|^tests\/test-utils\/vite-server\.ts$/,
-    [...viteTests, "cli", "cli-compose", "package-release"],
+    /^src\/(?:vite(?:-tooling)?|browser-modules|import-protection|router-generator|react)\.tsx?$|^scripts\/generate-vite\.ts$|^tests\/test-utils\/vite-server\.ts$/,
+    [...viteTests, "build-cli", "cli", "cli-compose", "package-release"],
   ],
   [/^src\/browser-log\/preload\.ts$/, ["browser-log", "browser-log-dev"]],
   [/^src\/browser-log(?:\.ts$|\/)/, ["browser-log", ...viteTests, "cli"]],
   [/^src\/auth(?:\.ts$|\/)/, ["auth-cli", "auth-sqlite", "auth-startup", "cli"]],
   [
     /^src\/database(?:\.ts$|\/)|^scripts\/generate-database-exports\.ts$/,
-    ["database", "auth-sqlite", "package-release"],
+    ["database", "database-diagnostics", "auth-sqlite", "package-release"],
   ],
   [/^src\/jobs(?:\.ts$|\/)|^tests\/test-utils\/redis\.ts$/, jobsTests],
   [/^examples\/fullstack\/(?:env\/|src\/server\/routes\/environment\.ts$)/, ["env-files"]],

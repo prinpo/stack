@@ -17,9 +17,55 @@ import {
 } from "../ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../ui/tabs";
 import { CodeBlock } from "./code-block";
-import { Blank, Hint, type Queue, count, intervalLabel, labels, stateNames } from "./common";
+import { Blank, Hint, type Queue, count, intervalLabel, labels, stateNames, time } from "./common";
 import { JobTable } from "./job-table";
 import { Workers } from "./workers";
+
+function Schedules({ schedulers }: Pick<Snapshot, "schedulers">) {
+  if (!schedulers)
+    return (
+      <Blank
+        title="Schedules unavailable"
+        hint="Check Redis read access to the repeat index and scheduler hashes."
+      />
+    );
+  if (!schedulers.total)
+    return (
+      <Blank
+        title="No schedules"
+        hint="Native BullMQ job schedulers appear here after registration."
+      />
+    );
+  return (
+    <>
+      <p className="note">
+        Showing {count(schedulers.items.length)} of {count(schedulers.total)} schedules from Redis.
+        Scheduled times use your local clock. A worker must pick up the job to schedule the next
+        run.
+      </p>
+      {schedulers.items.map((schedule) => (
+        <article key={schedule.id}>
+          <strong>
+            {schedule.name ?? "Unknown job"} · {schedule.id}
+          </strong>
+          <p>
+            {schedule.every ? (
+              <>Every {count(schedule.every)} ms</>
+            ) : (
+              (schedule.pattern ?? "Unknown interval")
+            )}
+            {schedule.timezone && <> · {schedule.timezone}</>}
+          </p>
+          <p>
+            Scheduled for {time(schedule.nextAt)}
+            {schedule.iteration && <> · Iteration {count(schedule.iteration)}</>}
+            {schedule.limit && <> of {count(schedule.limit)}</>}
+          </p>
+        </article>
+      ))}
+    </>
+  );
+}
 
 function Definitions({ queue }: { queue: Queue }) {
   return (
@@ -89,7 +135,10 @@ export function QueueTabs({
         <TabsList variant="line" aria-label="Queue views">
           <TabsTrigger value="jobs">Jobs</TabsTrigger>
           <TabsTrigger value="workers">
-            Workers <span>{queue.workers?.length ?? "?"}</span>
+            Workers <span>{queue.workerCount ?? "?"}</span>
+          </TabsTrigger>
+          <TabsTrigger value="schedules">
+            Schedules <span>{data.schedulers?.total ?? "?"}</span>
           </TabsTrigger>
           <TabsTrigger value="definitions">
             Definitions <span>{queue.definitions.length}</span>
@@ -267,6 +316,9 @@ export function QueueTabs({
       </TabsContent>
       <TabsContent value="workers">
         <Workers queue={queue} samples={samples} index={query.queue} now={data.time} />
+      </TabsContent>
+      <TabsContent value="schedules">
+        <Schedules schedulers={data.schedulers} />
       </TabsContent>
       <TabsContent value="definitions">
         <Definitions queue={queue} />
