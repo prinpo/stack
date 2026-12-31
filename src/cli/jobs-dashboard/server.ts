@@ -13,8 +13,20 @@ const headers = {
     "default-src 'none'; img-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
 };
 
+function listen(options: Bun.Serve.Options<undefined> & { port: number }) {
+  for (let port = options.port; ; port++) {
+    try {
+      return Bun.serve({ ...options, port });
+    } catch (error) {
+      if (!(error instanceof Error && "code" in error && error.code === "EADDRINUSE")) throw error;
+      if (port === 0 || port === 65535) throw error;
+    }
+  }
+}
+
 export async function startDashboard({
   profile,
+  mode,
   port,
   path,
   remote,
@@ -22,13 +34,14 @@ export async function startDashboard({
   actions,
 }: {
   profile: string;
+  mode: string;
   port: number;
   path: string;
   remote: boolean;
   payloads: boolean;
   actions: boolean;
 }) {
-  const jobs = await loadRegistry(path, profile, remote);
+  const jobs = await loadRegistry(path, profile, mode);
   const registry = describeQueues(jobs.queues);
   const target = redisTarget(jobs.connection, remote, process.env.STACK_JOBS_DASHBOARD_REDIS_URL);
   const { database, transport, redisUri } = target;
@@ -43,8 +56,9 @@ export async function startDashboard({
   ]);
   let requests = 0;
   let writing = false;
-  const server = Bun.serve({
+  const server = listen({
     hostname: "127.0.0.1",
+    reusePort: false,
     port,
     development: false,
     maxRequestBodySize: actions ? 256 * 1024 : 1024,
@@ -108,6 +122,8 @@ export async function startDashboard({
       }
     },
   });
+  if (port !== 0 && server.port !== port)
+    console.log(`Port ${port} is in use. Using port ${server.port} instead.`);
   console.log(
     `${actions ? "Actions enabled" : "Read only"} · ${remote ? "Remote enabled" : "Local"} · ${transport} · DB ${database} · Payloads ${payloads ? "visible (sensitive)" : "hidden"}`,
   );

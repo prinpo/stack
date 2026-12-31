@@ -26,6 +26,7 @@ import {
   builtHttpEntry,
   builtWorkerEntry,
   capabilities,
+  dashboardSettings,
   inspectCompose,
   isFile,
   outputs,
@@ -318,6 +319,16 @@ async function localSession(
   packages: Member[] = [],
 ) {
   const watching = mode === "dev";
+  const dashboard = dashboardSettings(config, mode);
+  if (dashboard && !/^(prod|production)$/i.test(env.APP_ENV ?? ""))
+    commands.push({
+      area: "dashboard",
+      args: [
+        fileURLToPath(new URL("./jobs-dashboard/session.ts", import.meta.url)),
+        ...(dashboard.actions ? ["--actions"] : []),
+        ...(dashboard.payloads ? ["--payloads"] : []),
+      ],
+    });
   const origin = watching && (app.frontend || app.backend) ? portlessOrigin(env) : undefined;
   intro(mode, env.APP_ENV);
   if (origin) {
@@ -411,10 +422,19 @@ async function localSession(
         watching && command.area === "frontend" ? frontendEnvironment(sessionEnv) : sessionEnv,
         "inherit",
         command.area,
-        watching || command.area === "backend" || command.waitForHttp,
+        command.area !== "dashboard" &&
+          (watching || command.area === "backend" || command.waitForHttp),
       );
       children.push(child);
       areas.set(child, command.area);
+      if (command.area === "dashboard") {
+        // The optional observer must never take down the application.
+        child.once("error", (error) => console.error(`[dashboard] ${error.message}`));
+        child.once("exit", () => {
+          children = children.filter((other) => other !== child);
+        });
+        continue;
+      }
       if (!watching || command.area !== "frontend")
         gracePeriods.set(child, Math.min(2_147_483_647, grace + jobsCleanupTimeoutMs));
       if (watching && command.area === "backend")
@@ -492,16 +512,15 @@ async function localSession(
         restartFrontend = false;
         restarting = restarting
           .then(async () => {
-            const previous = children.filter(
-              (child) => fullRestart || areas.get(child) !== "frontend",
-            );
+            // Keep the private dashboard link valid across ordinary code edits.
+            const restart = (area?: Area) =>
+              fullRestart || (area !== "frontend" && area !== "dashboard");
+            const previous = children.filter((child) => restart(areas.get(child)));
             children = children.filter((child) => !previous.includes(child));
             await stopChildren(previous);
             if (!closing && launched) {
               restartNotice(changedPath, commands.length > 1);
-              await launch(
-                commands.filter((command) => fullRestart || command.area !== "frontend"),
-              );
+              await launch(commands.filter((command) => restart(command.area)));
             }
           })
           .catch((error) => {

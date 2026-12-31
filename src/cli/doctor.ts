@@ -2,7 +2,7 @@ import { defineCommand, showUsage } from "citty";
 
 import { readStackConfig } from "../config/load";
 import { color, intro } from "./output";
-import { inspectProject } from "./project";
+import { dashboardSettings, inspectProject } from "./project";
 import { inspectLifecycleScripts } from "./scripts";
 import { workspaceDoctor } from "./workspace-doctor";
 
@@ -29,12 +29,26 @@ const command = defineCommand({
       stack.config,
     );
     const scripts = inspectLifecycleScripts(stack.config);
+    const jobsDashboard = stack.config.jobsDashboard;
     if (args.json)
-      console.log(JSON.stringify({ ...project, config: { source: stack.source, scripts } }));
+      console.log(
+        JSON.stringify({ ...project, config: { source: stack.source, scripts, jobsDashboard } }),
+      );
     else {
       intro("doctor");
       section("Stack configuration", [
         { label: "Source", present: stack.source !== "defaults", detail: stack.source },
+        ...(["dev", "preview"] as const).flatMap((mode) => {
+          const settings = dashboardSettings(stack.config, mode);
+          if (!settings) return [];
+          return [
+            {
+              label: `${mode} jobs dashboard`,
+              present: true,
+              detail: `Local Redis only · ${settings.actions ? "Actions enabled" : "Read only"} · Payloads ${settings.payloads ? "visible (sensitive)" : "hidden"}`,
+            },
+          ];
+        }),
         ...scripts.map(({ command, phase, name, ready }) => ({
           label: `${command} ${phase}`,
           present: ready,

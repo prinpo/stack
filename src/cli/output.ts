@@ -11,6 +11,7 @@ const areas = {
   database: { title: "Database", tone: "blue" },
   standalone: { title: "Standalone", tone: "green" },
   worker: { title: "Worker", tone: "yellow" },
+  dashboard: { title: "Jobs dashboard", tone: "green" },
 } as const;
 export type Area = keyof typeof areas;
 export const color = new Chalk({ level: process.env.NO_COLOR ? 0 : chalk.level });
@@ -28,7 +29,7 @@ export function intro(command?: string, profile?: string) {
 
 function processPrefix(area: Area, stderr = false) {
   const { style } = areaPresentation(area, stderr);
-  return style.bold(`[${area}]`.padEnd(11));
+  return style.bold(`[${area}] `.padEnd(11));
 }
 
 export function restartNotice(path: string, multipleServers: boolean) {

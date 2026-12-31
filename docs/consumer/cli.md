@@ -76,7 +76,7 @@ bunx --no-install stack doctor --workspace --json
 bunx --no-install stack doctor --auth-config src/server/auth/options.ts --auth-schema src/server/database/auth.generated.ts --json
 ```
 
-Doctor imports and validates the optional `stack.config.ts` and inspects the other conventional files structurally. It resolves no credentials, starts no services, and runs no lifecycle scripts. Its JSON includes `config` with the Stack configuration source and registered scripts. Inspect `enabled`, `ready`, and `reason` where present in `frontend`, `backend`, `worker`, `database`, `auth`, `i18n`, `compose`, and `previewCompose`. `env.client` and `env.server` report directory presence. Compose and database findings distinguish configuration overrides from missing files.
+Doctor imports and validates the optional `stack.config.ts` and inspects the other conventional files structurally. It resolves no credentials, starts no services, and runs no lifecycle scripts. Its JSON includes `config` with the Stack configuration source, registered scripts and `jobsDashboard` when configured. Human-readable output shows effective actions and payload visibility for each enabled command. Inspect `enabled`, `ready`, and `reason` where present in `frontend`, `backend`, `worker`, `database`, `auth`, `i18n`, `compose`, and `previewCompose`. `env.client` and `env.server` report directory presence. Compose and database findings distinguish configuration overrides from missing files.
 
 From a workspace root or member, `stack doctor --workspace` checks Stack apps in separate processes. With an isolated linker, run the command from a member that installs Stack. The JSON report separates two dependency checks.
 
@@ -106,12 +106,15 @@ import { defineConfig } from "@prinpo/stack/config";
 export default defineConfig({
   compose: { dev: "start-only", preview: "external" },
   database: "external",
+  jobsDashboard: { dev: true, preview: true },
   scripts: {
     dev: { pre: "prepare:dev" },
     preview: { post: "cleanup:preview" },
   },
 });
 ```
+
+Use `jobsDashboard` to [start the Jobs dashboard](jobs-dashboard.md#start-with-dev-or-preview) alongside each local command. Omit a command or set it to `false` to leave the dashboard off. With `dev: true`, **job actions and sensitive payloads are enabled**. With `preview: true`, both are disabled. An object enables the dashboard and overrides individual defaults. For example, `dev: { actions: false, payloads: false }` starts a read-only dashboard with payloads hidden. Stack skips automatic startup for the `prod` and `production` profiles and omits this setting from the build manifest.
 
 For a managed database, `stack dev` applies existing migrations on the `development` profile before the pre script. Use `database: { dev: "manual" }` to keep development migrations explicit. See [the upgrade checklist](upgrades/README.md) for existing hooks.
 
@@ -258,7 +261,7 @@ Use `stack build --standalone` to include a [relocatable Bun deployment](product
 
 After `stack build`, run `stack preview` from the application root. Stack reads the successful build manifest, starts dependencies from `docker-compose.preview.yml` if present, and waits for Compose readiness. Bun runs the built app locally. When both HTTP and a worker are present, preview waits for the HTTP entry to finish startup, including Stack’s database migrations, before launching the worker as a separate process. Frontend-only, backend-only and worker-only builds use the same command. In a worker-only build with the Database Block, preview applies the packaged migrations before importing the worker.
 
-Preview runs without a source watcher. Rebuild after source edits and restart preview after runtime configuration changes. Ctrl+C stops HTTP, drains the worker, and stops the preview Compose project. A child startup failure or unexpected exit also ends the session.
+Preview runs without a source watcher. Rebuild after source edits and restart preview after runtime configuration changes. Ctrl+C stops HTTP and the optional dashboard, drains the worker, and stops the preview Compose project. An application process failure ends the session. A dashboard failure leaves the app running.
 
 Read [development](development.md) for process/watch/Compose behavior and [production](production.md) for build artifacts, startup, migrations, and shutdown.
 
@@ -267,3 +270,16 @@ Read [development](development.md) for process/watch/Compose behavior and [produ
 `stack dev` detects `src/server/worker.ts` and runs it as a dedicated process alongside any frontend and backend entries. It starts Compose first, labels each process's output, drains the backend and worker on server source or shared dependency edits, and stops Compose after the application processes exit. A worker-only project uses the same command.
 
 `stack doctor --json` reports the worker entry. `stack build` packages it. Run `stack worker [--env profile]` to consume jobs from the successful build, or `stack worker --check` to verify readiness and cleanup without consumption. Deploy worker replicas independently of HTTP.
+
+## Jobs dashboard
+
+Run `bunx --no-install stack jobs dashboard` from the source app for a private session independent of `jobsDashboard`. Open the full terminal link. The listener binds to loopback and skips busy ports. The standalone command defaults to read-only access with payloads hidden.
+
+| Option              | Effect                                                                                                                                                                                          |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--registry <path>` | Import a named `jobs` export instead of discovering `src/server/jobs.ts` or `src/server/jobs/index.ts`.                                                                                         |
+| `--port <number>`   | Start at this port (default 7085) and try consecutive ports. Use 0 for OS assignment.                                                                                                           |
+| `--actions`         | Allow [individual job changes](jobs-dashboard.md#manage-one-job) such as pause, resume, retry and reschedule.                                                                                   |
+| `--payloads`        | Show sensitive inputs, results, errors and logs. Combine with `--actions` to edit or clone inputs.                                                                                              |
+| `--env <profile>`   | Override `APP_ENV` and the default `development` profile.                                                                                                                                       |
+| `--remote`          | Use production runtime settings and allow a non-development profile, non-local Redis or `STACK_JOBS_DASHBOARD_REDIS_URL`. See [remote setup](jobs-dashboard.md#connect-to-a-remote-deployment). |

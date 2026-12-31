@@ -29,6 +29,16 @@ export function inspectCompose(mode: keyof typeof composeFiles, policy?: Compose
   return { enabled, reason: `${enabled ? "Found" : "Missing"} ${file}${override}` };
 }
 
+export function dashboardSettings(config: StackConfig, mode: "dev" | "preview") {
+  const policy = config.jobsDashboard?.[mode];
+  if (!policy) return;
+  const overrides = policy === true ? {} : policy;
+  return {
+    actions: overrides.actions ?? mode === "dev",
+    payloads: overrides.payloads ?? mode === "dev",
+  };
+}
+
 export function inspectProject(
   auth: { config?: string; schema?: string } = {},
   config: StackConfig = {},

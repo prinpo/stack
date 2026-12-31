@@ -108,6 +108,10 @@ Registered jobs producers must reach datastore readiness before HTTP opens. Supp
 
 Use the same build for both services. Finish migrations, then run `stack worker --check` with the deployment profile to initialize the configured queues, handlers, and sandbox contexts. This command starts a fresh process and exits before fetching a job. Supervise each consuming replica with `stack worker`. For a worker-only deployment with a managed database, arrange the migration step separately.
 
+To distinguish replicas in the [Jobs dashboard](jobs-dashboard.md#identify-a-worker), set `STACK_WORKER_SERVICE` in the worker environment or supply `DOCKER_SERVICE_NAME` as a fallback. Worker IDs, hostname, PID, service label, start time and concurrency are visible to clients allowed to list Redis connections. Use non-sensitive labels. A reconnect can change the Redis client ID while the worker ID stays the same.
+
+Production commands never start the dashboard. For authorized inspection, run the [remote dashboard](jobs-dashboard.md#connect-to-a-remote-deployment) from a matching source checkout on your workstation. Keep its listener private.
+
 During a rolling deployment, make every consumer understand a new job name or input shape before enabling producers that submit it. Unknown job names and inputs rejected by the worker schema fail permanently. For an incompatible payload, register a distinct job name and keep the old handler until queued, delayed, and retrying work has drained.
 
 Configure your supervisor to restart a worker that exits with status 1. If any queue’s consumer loop stops unexpectedly, Stack logs the runtime and queue to stderr, closes all queues in that process, and exits 1. Ordinary job failures and temporary Redis errors leave the worker running. Monitor queue progress as well as process status to catch a blocked consumer or a prolonged outage. See [worker shutdown](jobs.md#standalone-runtime-and-shutdown).

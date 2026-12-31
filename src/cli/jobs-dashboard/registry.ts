@@ -9,7 +9,7 @@ import type { CreateJobsOptions, QueueDefinitions } from "../../jobs/types";
 import { loadServerEnv } from "../../env/server";
 import { environment } from "../options";
 
-export async function loadRegistry(path: string, profile: string, remote: boolean) {
+export async function loadRegistry(path: string, profile: string, mode: string) {
   const file = resolve(path);
   if (!existsSync(file))
     throw new Error(
@@ -21,7 +21,7 @@ export async function loadRegistry(path: string, profile: string, remote: boolea
     )
   )
     throw new Error("Pass the jobs registry, never a worker or server entry.");
-  const env: NodeJS.ProcessEnv = environment(profile, remote ? "production" : "development");
+  const env: NodeJS.ProcessEnv = environment(profile, mode);
   for (const key of Object.keys(process.env)) if (!(key in env)) delete process.env[key];
   Object.assign(process.env, env);
   process.env._STACK_JOBS_DASHBOARD = "1";

@@ -70,10 +70,11 @@ function env(remote = false) {
   };
 }
 
-async function dashboard(remote = false, actions = false) {
+async function dashboard(remote = false, actions = false, port?: number) {
   const child = Bun.spawn(
     [
       ...command,
+      ...(port === undefined ? [] : ["--port", String(port)]),
       ...(actions ? ["--actions"] : []),
       ...(remote ? ["--remote", "--env", "staging", "--payloads"] : []),
     ],
@@ -88,7 +89,7 @@ async function dashboard(remote = false, actions = false) {
       output += new TextDecoder().decode(value);
     }
     const match = /http:\/\/127\.0\.0\.1:\d+\/#([a-f0-9]{64})/.exec(output)!;
-    const origin = new URL(match[0]).origin;
+    const { origin, port: boundPort } = new URL(match[0]);
     const get = (query = "", extra: Record<string, string> = {}) =>
       fetch(origin + "/snapshot" + query, {
         headers: { authorization: "Bearer " + match[1], ...extra },
@@ -96,6 +97,8 @@ async function dashboard(remote = false, actions = false) {
     return {
       get,
       origin,
+      port: Number(boundPort),
+      fallbackFrom: /Port (\d+) is in use/.exec(output)?.[1],
       post: (body: unknown, headers: Record<string, string> = {}) =>
         fetch(origin + "/actions", {
           method: "POST",
@@ -122,6 +125,30 @@ async function dashboard(remote = false, actions = false) {
     throw error;
   }
 }
+
+test("dashboards use the first free port from 7085 or the requested starting port", async () => {
+  await using first = await dashboard();
+  await using second = await dashboard();
+  await using third = await dashboard();
+  // Concurrent dev sessions can release a lower port between launches.
+  expect(new Set([first.port, second.port, third.port]).size).toBe(3);
+  for (const view of [first, second, third]) {
+    expect(view.port).toBeGreaterThanOrEqual(7085);
+    if (view.port !== 7085) expect(view.fallbackFrom).toBe("7085");
+  }
+  await third.snapshot();
+
+  await using custom = await dashboard(false, false, 0);
+  await using fallback = await dashboard(false, false, custom.port);
+  expect(fallback.fallbackFrom).toBe(String(custom.port));
+  expect(fallback.port).toBeGreaterThan(custom.port);
+  for (let port = custom.port + 1; port < fallback.port; port++) {
+    expect(() => {
+      using probe = Bun.listen({ hostname: "127.0.0.1", port, socket: { data() {} } });
+      return probe.port;
+    }).toThrow(expect.objectContaining({ code: "EADDRINUSE" }));
+  }
+});
 
 test("remote targets and alternate profiles require explicit consent without printing Redis credentials", () => {
   expect(() => redisTarget({}, true, "")).toThrow("empty");

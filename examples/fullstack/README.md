@@ -13,7 +13,9 @@ bun install --frozen-lockfile
 bun run stack dev
 ```
 
-Open <http://localhost:5173>. This example is a private Bun workspace. Its `file:../..` dependency links to the root `@prinpo/stack` package, whose public exports point into `src/`. Both application and Stack imports resolve to live TypeScript source through the same public `@prinpo/stack/...` paths. No library build or artifact setup is needed.
+Open <http://localhost:5173>. For the [Jobs dashboard](../../docs/consumer/jobs-dashboard.md), open the full private link printed under `[dashboard]`. The example enables it in `stack.config.ts` for dev and preview. It starts on port 7085 or the next available port. **Dev allows job changes and shows sensitive payloads.** Preview starts read-only with payloads hidden.
+
+This example is a private Bun workspace. Its `file:../..` dependency links to the root `@prinpo/stack` package, whose public exports point into `src/`. Both application and Stack imports resolve to live TypeScript source through the same public `@prinpo/stack/...` paths. No library build or artifact setup is needed.
 
 Vite+ is installed locally; a global `vp` installation is optional. Prefer `bun --bun vp` for direct tooling commands. The root install uses Bun's hoisted linker. Keep shared tooling versions aligned with the root manifest so dependencies stay in the root `node_modules`; Vite's cache also lives there.
 
@@ -118,9 +120,11 @@ It returns `{"text":"HELLO JOBS","length":10}`. POST the same body to `/api/jobs
 
 ### Inspect jobs with Stack
 
-While `bun run stack dev` is running, open a second terminal and run `bun run stack jobs dashboard`. Open the private link and select **utilities**. Paste the queued job ID into the search field and choose **Open ID** to see its attempts, timing and retained `formatting` updates. The dedicated worker processes the job independently of the HTTP producer. The dashboard can inspect retained jobs whenever Redis is reachable.
+Open the `[dashboard]` link from `bun run stack dev` and select **utilities**. Paste the queued job ID into the search field and choose **Open ID** to see attempts, timing, stored input, results and retained `formatting` updates. Use **Workers** to check the worker ID, host, PID, uptime and Redis connection history.
 
-To inspect the stored text and result using disposable demo data, restart the dashboard with `bun run stack jobs dashboard --payloads`. See [Jobs dashboard](../../docs/consumer/jobs-dashboard.md) for visibility, retention limits and optional remote access.
+Use disposable data to try **Actions** → **Clone job**. Change the text in the JSON input and confirm. The worker processes a new job with its own ID. To turn off writes and hide payloads, change `dev: true` to `dev: { actions: false, payloads: false }` in `stack.config.ts` and restart dev. You can also run `bun run stack jobs dashboard` for an independent read-only session while Redis is available.
+
+When developing the dashboard itself, run `bun run dashboard:build` from the repository root after changing its UI and restart the session to load the rebuilt assets. Installation and package preparation run this build automatically.
 
 ### Optional submission demo
 
