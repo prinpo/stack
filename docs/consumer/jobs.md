@@ -183,7 +183,7 @@ Named retrieval returns `undefined` for missing jobs and other job kinds. Queue-
 
 Handles retain native job methods. `updateData` accepts schema input, validates its JSON representation, updates the stored input, and refreshes the handle's parsed view. Treat handler data as a validated view; use `updateData` to persist changes. `returnvalue` may be null before completion. Result and state fields are snapshots; retrieve again for current values. Direct native methods beyond the validated data/progress helpers retain BullMQ's semantics and validation boundaries.
 
-Native job IDs and deduplication are queue-wide. When submission reuses stored work, Stack checks its actual job kind and validates its stored input before returning a handle. A collision with another kind rejects instead of advertising that other handler's result under the requested type. Keep application IDs meaningful within their queue.
+Native job IDs and deduplication are queue-wide. When submission reuses stored work, Stack checks its actual job kind and validates its stored input before returning a handle. A collision with another kind rejects instead of advertising that other handler's result under the requested type. Use an application prefix such as `order-42` for custom IDs. BullMQ rejects reserved queue keys such as `priority`, `active` and `wait`, including IDs from `generateJobId`.
 
 ### Polling a job
 

@@ -18,7 +18,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, expect, test } from "vite-plus/test";
 
-import { dependencies, version } from "../package.json";
+import { dependencies, devDependencies, version } from "../package.json";
 import { createTestDirectory } from "./test-utils/directory";
 
 const cli = resolve("src/cli/main.ts");
@@ -1561,7 +1561,7 @@ test("workspace doctor predicts the same React type conflict as init without bla
   expect(report.starterIssues.frontend).toEqual(report.starterIssues.fullstack);
   expect(report.starterIssues.fullstack).toHaveLength(1);
   const [issue] = report.starterIssues.fullstack;
-  expect(issue).toContain("Stack expects 19.3.3.");
+  expect(issue).toContain(`Stack expects ${devDependencies["@types/react"]}.`);
   expect(init.stderr).toContain(issue);
   expect(report.issues).toEqual([`init --frontend, --fullstack: ${issue}`]);
   const plain = run(root, ["doctor", "--workspace"]);

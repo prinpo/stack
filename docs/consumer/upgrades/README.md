@@ -12,6 +12,8 @@ related:
 
 **Crossing 0.2.0? Before the first `stack dev`, check your development database and pending SQL.** Managed development now applies existing migrations, including uncommitted files. Choose manual mode first if you need to review or provision the database yourself.
 
+Pause inline General Translation uploads before crossing 0.2.0. Follow the GT 12 steps in the 0.2.0 guide before resuming CI.
+
 ## Choose your steps
 
 1. Check `bunx --no-install stack --version` in each app. Use the upgrade index for your **target** release.
@@ -19,13 +21,13 @@ related:
 3. Set `@prinpo/stack` to the exact target in each app and shared package that imports it, or update the workspace catalog. Run `bun install` once at the workspace or app root. Keep the lockfile. Skip intermediate installs and `stack init`.
 4. Apply the relevant changes in order, then run the checks below.
 
-| Target            | Changes to review                                                                            |
-| ----------------- | -------------------------------------------------------------------------------------------- |
-| [0.1.1](0.1.1.md) | Check detected services and move the browser entry and generated modules under `src/`.       |
-| [0.1.2](0.1.2.md) | Rebuild deployment artifacts for the new manifest.                                           |
-| [0.1.3](0.1.3.md) | Check `APP_ORIGIN`, regenerate accessors and review development scripts.                     |
-| 0.1.4             | No action. Workspace diagnostics now agree with initialization.                              |
-| [0.2.0](0.2.0.md) | Review automatic development migrations, browser imports, packaged files, shutdown and Auth. |
+| Target            | Changes to review                                                                           |
+| ----------------- | ------------------------------------------------------------------------------------------- |
+| [0.1.1](0.1.1.md) | Check detected services and move the browser entry and generated modules under `src/`.      |
+| [0.1.2](0.1.2.md) | Rebuild deployment artifacts for the new manifest.                                          |
+| [0.1.3](0.1.3.md) | Check `APP_ORIGIN`, regenerate accessors and review development scripts.                    |
+| 0.1.4             | No action. Workspace diagnostics now agree with initialization.                             |
+| [0.2.0](0.2.0.md) | Check Bun and Vite+ pins, GT uploads, Auth schema, automatic dev migrations and deployment. |
 
 For example, from 0.1.2 to 0.2.0, install only 0.2.0 and follow the 0.1.3 and 0.2.0 guides.
 

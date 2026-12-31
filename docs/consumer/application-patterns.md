@@ -51,7 +51,7 @@ export default defineConfig({
 });
 ```
 
-When upgrading an existing application to this toolchain and running Vitest with Bun, set `test.pool` to `"threads"` in its Vite configuration. Vitest 5.1.1's forks pool requires a child-process IPC method unavailable in Bun 1.4.5.
+When upgrading an existing application to this toolchain and running Vitest with Bun, set `test.pool` to `"threads"` in its Vite configuration. This matches the pool used by Stack and newly initialized projects.
 
 ## Recommended layout
 
@@ -136,21 +136,22 @@ This complete full-stack manifest shows the tested toolchain for this Stack docu
     "react-dom": "19.3.1"
   },
   "devDependencies": {
-    "@tanstack/react-router": "1.170.46",
-    "@types/bun": "1.4.5",
-    "@types/react": "19.3.3",
+    "@tanstack/react-router": "1.172.1",
+    "@types/bun": "1.5.0",
+    "@types/node": "^26.6.12",
+    "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
-    "typescript": "7.0.2",
-    "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001",
-    "vite-plus": "1.8.0"
+    "typescript": "7.1.2",
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.5000",
+    "vite-plus": "1.12.0"
   },
   "overrides": {
-    "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001"
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.5000"
   },
   "devEngines": {
     "packageManager": {
       "name": "bun",
-      "version": "1.4.5",
+      "version": "1.5.0",
       "onFail": "download"
     }
   }

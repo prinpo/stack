@@ -60,7 +60,7 @@ test("the client derives names, inputs, results, phases and retrieval unions fro
     // @ts-expect-error waiting requires a finite timeout argument
     client.work.run.plain(true);
   }
-  void compileOnly;
+  expectTypeOf(compileOnly).toBeFunction();
 });
 
 test("transported results describe JSON while handlers keep their native values", () => {
@@ -86,7 +86,7 @@ test("transported results describe JSON while handlers keep their native values"
     const result = await client.work.run.job("x", { timeoutMs: 1000 });
     expectTypeOf(result.createdAt).toEqualTypeOf<string | null>();
   }
-  void compileOnly;
+  expectTypeOf(compileOnly).toBeFunction();
 });
 
 test("injecting an existing runtime into Elysia preserves its exact client contract", () => {
@@ -127,5 +127,5 @@ test("a loaded handler supplies its input and result to inspection and run", () 
     const job = await client.work.getJob.loaded("id");
     expectTypeOf(job!.moveToWait).returns.toEqualTypeOf<Promise<number>>();
   }
-  void compileOnly;
+  expectTypeOf(compileOnly).toBeFunction();
 });

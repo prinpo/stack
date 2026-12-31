@@ -62,13 +62,11 @@ export async function startFrontend() {
             });
           }
         } catch (error) {
-          if (
-            !(
-              error instanceof Error &&
-              "code" in error &&
-              ["ENOENT", "ENOTDIR"].includes(String(error.code))
-            )
-          )
+          if (!(
+            error instanceof Error &&
+            "code" in error &&
+            ["ENOENT", "ENOTDIR"].includes(String(error.code))
+          ))
             throw error;
         }
       }

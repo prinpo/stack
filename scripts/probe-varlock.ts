@@ -78,7 +78,7 @@ globalThis.__stackApplication = {
     'import { ENV } from "@prinpo/stack/env"; export const value = ENV.STACK_PROBE_RUNTIME;',
   );
 
-  const build = execute([vp, "build", "--configLoader", "runner"]);
+  const build = execute([vp, "build"]);
   assert.equal(build.status, 0, build.stdout + build.stderr);
   const assets = join(root, "dist/assets");
   const html = await readFile(join(root, "dist/index.html"), "utf8");
@@ -203,7 +203,7 @@ try {
     join(root, ".env.shared"),
     "# @defaultSensitive=true\n# ---\nSTACK_PROBE_TOKEN=exec(`exit 97`)\n",
   );
-  const sensitiveImport = execute([vp, "build", "--configLoader", "runner"]);
+  const sensitiveImport = execute([vp, "build"]);
   assert.equal(sensitiveImport.status, 1);
   assert.match(
     sensitiveImport.stderr,
@@ -213,7 +213,7 @@ try {
     join(root, ".env.shared"),
     "# @defaultSensitive=false\n# ---\nSTACK_PROBE_UNMARKED=metadata\n",
   );
-  const unmarkedImport = execute([vp, "build", "--configLoader", "runner"]);
+  const unmarkedImport = execute([vp, "build"]);
   assert.equal(unmarkedImport.status, 1);
   assert.match(unmarkedImport.stderr, /must explicitly declare @public/);
   console.log(

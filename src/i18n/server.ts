@@ -1,10 +1,6 @@
 import { Elysia } from "elysia";
-import {
-  getTranslations as getGTTranslations,
-  getRequestLocale,
-  initializeGT,
-  withGT,
-} from "gt-node";
+import { getRequestLocale, initializeGT, withGT } from "gt-node";
+import { getTranslations as getGTTranslations, initializeGTDictionary } from "gt-node/compat";
 
 import type { I18nConfig } from "./config";
 import type { Dictionary, DictionaryLoader, Translate } from "./dictionary";
@@ -33,12 +29,10 @@ export function createI18nServer<const Source extends Dictionary>({
 }) {
   if (initialized) throw new Error("Configure one i18n server per Bun runtime");
   const { fileLocales, ...config } = readI18nConfig(input);
-  initializeGT({
-    ...config,
+  initializeGT({ ...config, cacheUrl: null, runtimeUrl: null });
+  initializeGTDictionary({
     dictionary: source,
     loadDictionary: (locale) => loadDictionary(locale, fileLocales.get(locale) ?? locale),
-    cacheUrl: null,
-    runtimeUrl: null,
   });
 
   initialized = true;

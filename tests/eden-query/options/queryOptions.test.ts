@@ -298,15 +298,7 @@ describe("edenQueryOptions error type inference", () => {
       fetch: async () => ({ id: "1", name: "Test" }),
       opts: {
         throwOnError: (error) => {
-          // Type assertion - error should have status and value
-          type ErrorType = typeof error;
-          type HasStatus = "status" extends keyof ErrorType ? true : false;
-          type HasValue = "value" extends keyof ErrorType ? true : false;
-
-          const _hasStatus: HasStatus = true;
-          const _hasValue: HasValue = true;
-          void _hasStatus;
-          void _hasValue;
+          assertType<Equals<typeof error, CustomError>>();
 
           return error.status === 404;
         },

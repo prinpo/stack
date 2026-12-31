@@ -392,7 +392,7 @@ test("a runtime rejects competing definitions for one native queue before openin
   ).toThrow("Duplicate queue");
 });
 
-test("add with a reused ID returns the stored input and rejects another job kind", async () => {
+test("add rejects reserved IDs and checks the stored input and job kind on reuse", async () => {
   const work = defineQueue(`identity-${crypto.randomUUID()}`, {
     jobs: {
       text: defineJob({ input: z.string(), handler: async (job) => ({ text: job.data }) }),
@@ -406,6 +406,9 @@ test("add with a reused ID returns the stored input and rejects another job kind
   });
   runtimes.push(runtime);
   await runtime.start();
+  await expect(runtime.client.work.add.text("data", { jobId: "priority" })).rejects.toThrow(
+    "reserved name",
+  );
   await runtime.client.work.add.text("first", { jobId: "shared" });
   const duplicate = await runtime.client.work.add.text("second", { jobId: "shared" });
   expect(duplicate.data).toBe("first");

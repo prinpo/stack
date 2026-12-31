@@ -21,8 +21,11 @@ import { Elysia, ElysiaCustomStatusResponse } from "elysia";
 import * as schema from "./examples/fullstack/src/server/database/auth.generated";
 const client = new SQL("sqlite://:memory:");
 try {
-  const migration = readFileSync("./examples/fullstack/migrations/20261112082425_auth/migration.sql", "utf8");
-  for (const statement of migration.split("--> statement-breakpoint")) if (statement.trim()) await client.unsafe(statement);
+  async function migrate(name) {
+    const migration = readFileSync("./examples/fullstack/migrations/" + name + "/migration.sql", "utf8");
+    for (const statement of migration.split("--> statement-breakpoint")) if (statement.trim()) await client.unsafe(statement);
+  }
+  await migrate("20261112082425_auth");
   const db = drizzle({ client, relations: schema.authRelations });
   const inbox = mailbox();
   const email = createEmail({ adapter: inbox, from: "app@example.test" });
@@ -35,6 +38,9 @@ try {
   const app = new Elysia().use(helpers.elysia()).get("/private", ({ user }) => user.email, { auth: true });
   assert.equal(await (await app.handle(new Request("http://localhost/private", { headers }))).text(), "ada@example.com");
   await auth.api.createOrganization({ headers, body: { name: "Research", slug: "research" } });
+  // Upgrade a populated database. The table rebuild must preserve the owner's membership.
+  await migrate("20261231032251_organization-slug-unique");
+  await assert.rejects(async () => client.unsafe("INSERT INTO organization (id, name, slug, created_at) VALUES ('duplicate', 'Duplicate', 'research', 1)"), /UNIQUE constraint failed/);
   const org = await helpers.requireOrganization(new Request("http://localhost", { headers }), "research");
   assert.equal(org.name, "Research");
   assert.equal((await helpers.getMembership(new Request("http://localhost", { headers }), "research")).role, "owner");

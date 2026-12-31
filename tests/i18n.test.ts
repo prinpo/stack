@@ -5,13 +5,14 @@ import { Elysia } from "elysia";
 import { expect, expectTypeOf, test, vi } from "vite-plus/test";
 
 import { createLocalizedSitemap } from "../src/i18n";
-import { createI18nServer } from "../src/i18n/server";
+import { createI18nServer, getGT, withGT } from "../src/i18n/server";
 import { logger } from "../src/logger/elysia";
 
 test("API errors expose request-locale guidance and preserve the stable status, code and data", async () => {
   const i18n = createI18nServer({
     config: { defaultLocale: "en", locales: ["pl-pl", "fr"] },
     source: {
+      greeting: "Hello, {name}",
       errors: { ORDER_CONFIRMED: { message: "Order already confirmed", fix: "Open the order" } },
     },
     loadDictionary: async (_locale, fileLocale) => ({
@@ -29,6 +30,10 @@ test("API errors expose request-locale guidance and preserve the stable status, 
       loadDictionary: async () => ({}),
     }),
   ).toThrow("Configure one i18n server per Bun runtime");
+  const t = await i18n.getTranslations("fr");
+  expect(t("greeting", { name: "Ada" })).toBe("Hello, Ada");
+  const inline = await withGT("en", () => getGT());
+  expect(inline`Hello, ${{ name: "Ada" }}`).toBe("Hello, Ada");
   const events: DrainContext[] = [];
   const app = new Elysia()
     .use(

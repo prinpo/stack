@@ -22,7 +22,7 @@ related:
 
 # Auth Block
 
-Use this Block for authentication and organization membership. Stack owns Better Auth 1.7.28 and its matching relations-v2 Drizzle adapter. Applications choose methods/plugins, screens, redirects, role policies, and email transport. Importing auth enables no method automatically. SQLite through Bun SQL is the qualified database combination; other native options remain selectable.
+Use this Block for authentication and organization membership. Stack owns Better Auth 1.7.32 and its matching relations-v2 Drizzle adapter. Applications choose methods/plugins, screens, redirects, role policies, and email transport. Importing auth enables no method automatically. SQLite through Bun SQL is the qualified database combination; other native options remain selectable.
 
 ## Public imports
 

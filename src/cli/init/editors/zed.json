@@ -11,7 +11,7 @@
     "oxfmt": {
       "initialization_options": {
         "settings": {
-          "fmt.configPath": "./vite.config.ts",
+          "fmt.disableNestedConfig": true,
           "run": "onSave"
         }
       }
@@ -75,14 +75,14 @@
       "prettier": {
         "allowed": false
       },
+      "code_actions_on_format": {
+        "source.fixAll.oxc": true
+      },
       "formatter": [
         {
           "language_server": {
             "name": "oxfmt"
           }
-        },
-        {
-          "code_action": "source.fixAll.oxc"
         }
       ]
     },
@@ -90,6 +90,9 @@
       "format_on_save": "on",
       "prettier": {
         "allowed": false
+      },
+      "code_actions_on_format": {
+        "source.fixAll.oxc": true
       },
       "formatter": [
         {
@@ -195,6 +198,9 @@
       "prettier": {
         "allowed": false
       },
+      "code_actions_on_format": {
+        "source.fixAll.oxc": true
+      },
       "formatter": [
         {
           "language_server": {
@@ -208,6 +214,9 @@
       "prettier": {
         "allowed": false
       },
+      "code_actions_on_format": {
+        "source.fixAll.oxc": true
+      },
       "formatter": [
         {
           "language_server": {
@@ -220,6 +229,9 @@
       "format_on_save": "on",
       "prettier": {
         "allowed": false
+      },
+      "code_actions_on_format": {
+        "source.fixAll.oxc": true
       },
       "formatter": [
         {

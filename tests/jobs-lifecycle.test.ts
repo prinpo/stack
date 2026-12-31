@@ -60,7 +60,7 @@ await runtime.close();
     timeout: 2000,
   });
   expect(result.status, result.stdout + result.stderr + result.error?.message).toBe(0);
-  expect(result.stdout).toMatch(/startup timeout|Connection.*closed/i);
+  expect(result.stdout).toMatch(/startup timeout|Connection.*closed|ECONNREFUSED/i);
 });
 
 test("standard backend startup registers shared jobs before listening and app stop closes them", async () => {

@@ -95,6 +95,7 @@ test("failed installs retain the starter with actionable recovery instructions",
   expect((await readdir(resolve(cwd, "my-app/src"))).sort()).toEqual([
     "index.html",
     "main.tsx",
+    "routeTree.gen.ts",
     "routes",
   ]);
   expect((await readdir(resolve(cwd, "my-app/src/routes"))).sort()).toEqual([

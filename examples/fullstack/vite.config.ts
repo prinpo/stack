@@ -1,5 +1,7 @@
-import { stack } from "@prinpo/stack/vite";
 import { defineConfig } from "vite-plus";
+
+// A relative import keeps the linked preset and its helpers in Vite's config watch list.
+import { stack } from "../../src/vite";
 
 export default defineConfig({
   cacheDir: "../../node_modules/.vite/fullstack",

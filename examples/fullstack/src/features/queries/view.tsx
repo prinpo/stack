@@ -4,11 +4,10 @@ import { type FormEvent } from "react";
 
 import { eden, queryClient } from "../../client";
 import { FormatMessageForm } from "./format-message-form";
-
-export const greetingInput = { name: "Stack" };
+import { greetingOptions } from "./greeting";
 
 export function Queries() {
-  const greeting = useQuery(eden.hello.get.queryOptions(greetingInput));
+  const greeting = useQuery(greetingOptions);
   const echo = useMutation(eden.echo.post.mutationOptions());
   const failure = useMutation(
     eden.error.post.mutationOptions({
@@ -45,7 +44,7 @@ export function Queries() {
         disabled={greeting.isFetching}
         onClick={() => {
           void queryClient.invalidateQueries({
-            queryKey: eden.hello.get.queryKey(greetingInput),
+            queryKey: greetingOptions.queryKey,
           });
         }}
       >

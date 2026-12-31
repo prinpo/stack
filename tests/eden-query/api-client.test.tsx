@@ -152,10 +152,9 @@ test("custom nested prefixes retain their full URL and key identity", async () =
   expect(new URL(requests[0]!.url).pathname).toBe("/rpc/v1/hello");
 });
 
-function typeChecks() {
+export function typeChecks() {
   const scoped = client();
-  // @ts-expect-error Prefix scoping removes the outer api branch.
-  void scoped.eden.api;
+  expectTypeOf(scoped.eden).not.toHaveProperty("api");
   // @ts-expect-error Required query fields stay required after prefix scoping.
   scoped.eden.users.get.queryOptions();
   // @ts-expect-error Mutation bodies retain their route types.
@@ -165,7 +164,6 @@ function typeChecks() {
   // @ts-expect-error A custom prefix generic requires the matching runtime prefix.
   createApiClient<App, "/rpc/v1">("http://localhost", {});
 }
-void typeChecks;
 
 test("the API client sends the active locale on each request", async () => {
   let locale = "en";

@@ -264,7 +264,7 @@ const selected: InfiniteSelected = [{ id: "1" }];
 // @ts-expect-error query keys must not degrade to any
 const invalidKey: number = skipped.queryKey;
 
-void [
+export const checkedValues: unknown[] = [
   defined,
   compatibilityData,
   infiniteCached,

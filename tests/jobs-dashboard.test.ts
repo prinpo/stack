@@ -524,11 +524,11 @@ test("job actions require consent, validate input, isolate jobs and preserve nat
     expect((await view.post(await request("promote", "later"))).status).toBe(200);
     expect(await delayed.getState()).toBe("waiting");
     const priority = await producer.client.queue.add.export("priority", {
-      jobId: "priority",
+      jobId: "report-priority",
       priority: 4,
     });
-    expect((await view.post(await request("pause", "priority"))).status).toBe(200);
-    expect((await view.post(await request("resume", "priority"))).status).toBe(200);
+    expect((await view.post(await request("pause", "report-priority"))).status).toBe(200);
+    expect((await view.post(await request("resume", "report-priority"))).status).toBe(200);
     expect(await priority.getState()).toBe("prioritized");
     const base = prefix + ":reports:";
     await client.send("LREM", [base + "wait", "1", "manage"]);

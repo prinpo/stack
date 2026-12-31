@@ -173,4 +173,9 @@ export const Route = createFileRoute("/")({
     await mkdir(dirname(target), { recursive: true });
     await writeFile(target, contents, { flag: "wx" });
   }
+  // The first type check needs the tree even when Vite+ skips plugin setup.
+  if (kind !== "backend") {
+    const { createRouteGenerator } = await import("../../router-generator");
+    await createRouteGenerator(directory).run();
+  }
 }

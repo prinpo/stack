@@ -33,7 +33,7 @@ RedisConnection.clientFactory ??= (options) => {
   return client;
 };
 
-/** BullMQ 6.7.6 skips disconnect/quit when already disconnected, leaving its
+/** BullMQ 6.9.11 skips disconnect/quit when already disconnected, leaving its
  * reconnect timer alive. Apply terminal close to factory-owned adapters and
  * blocking duplicates, including late completion of an in-flight reconnect.
  */

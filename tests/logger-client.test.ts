@@ -19,6 +19,8 @@ test("the shared guard validates an Eden failure without changing its endpoint d
     { status: 503, value: new Error("offline") },
     { status: 422, value: { type: "validation", on: "body" } },
     { status: 400, value: "Bad request" },
+    { status: 409, value: { status: 409, message: "Conflict", data: { code: 123 } } },
+    { status: 409, value: { status: 409, message: "Conflict", data: null } },
   ]) {
     expect(isStructuredApiError(other)).toBe(false);
   }
