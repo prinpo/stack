@@ -36,7 +36,65 @@ test("nightlies target one patch after the last stable version with a UTC date a
   });
 });
 
-test("nightlies reject an intended version that has already shipped or fallen behind", () => {
+test("nightlies retain the highest published target until stable catches up", () => {
+  const request = {
+    channel: "nightly" as const,
+    stableVersion: "0.1.4",
+    publishedVersions: ["0.1.4", "0.1.5-nightly.20261031.41"],
+    date: "2026-11-01",
+    runNumber: "42",
+  };
+  const preview = planRelease({ ...request, versionOverride: "0.10.0" });
+  expect(preview.version).toBe("0.10.0-nightly.20261101.42");
+  expect(preview.tag).toBe("v0.10.0-nightly.20261101.42");
+
+  const next = {
+    ...request,
+    runNumber: "43",
+    publishedVersions: [
+      ...request.publishedVersions,
+      preview.version,
+      "0.9.0-nightly.20261030.40",
+      "1.0.0-beta.1",
+    ],
+  };
+  for (const versionOverride of [undefined, " ", "0.10.0"]) {
+    expect(planRelease({ ...next, versionOverride }).version).toBe("0.10.0-nightly.20261101.43");
+  }
+  expect(planRelease({ ...next, versionOverride: "1.0.0" }).version).toBe(
+    "1.0.0-nightly.20261101.43",
+  );
+  expect(
+    planRelease({
+      ...next,
+      stableVersion: "0.10.0",
+      publishedVersions: [...next.publishedVersions, "0.10.0"],
+    }).version,
+  ).toBe("0.10.1-nightly.20261101.43");
+});
+
+test("nightlies reject malformed overrides and targets below the current minimum", () => {
+  const request = {
+    channel: "nightly" as const,
+    stableVersion: "0.1.4",
+    publishedVersions: ["0.1.4"],
+    date: "2026-11-01",
+    runNumber: "42",
+  };
+  for (const versionOverride of ["v0.2.0", "0.2.0-beta.1", "0.2.0-nightly.20261101.42", "0.02.0"]) {
+    expect(() => planRelease({ ...request, versionOverride })).toThrow("plain x.y.z");
+  }
+  expect(() => planRelease({ ...request, versionOverride: "0.1.4" })).toThrow("0.1.5");
+  expect(() =>
+    planRelease({
+      ...request,
+      publishedVersions: ["0.2.0-nightly.20261031.41"],
+      versionOverride: "0.1.5",
+    }),
+  ).toThrow("0.2.0");
+});
+
+test("a higher nightly target cannot bypass unfinished stable bookkeeping", () => {
   for (const stableVersion of ["0.0.8", "0.0.9"]) {
     expect(() =>
       planRelease({
@@ -63,7 +121,7 @@ test("a normal release derives its version from the selected nightly instead of 
   ).toEqual({ channel: "latest", version: "0.2.0", tag: "v0.2.0" });
 });
 
-test("latest accepts a newer plain stable override while nightly rejects an override", () => {
+test("latest accepts a newer plain stable override", () => {
   const request = {
     channel: "latest",
     stableVersion: "0.1.0",
@@ -89,24 +147,17 @@ test("latest accepts a newer plain stable override while nightly rejects an over
     ).toThrow();
   }
   expect(() =>
-    planRelease({
-      ...request,
-      publishedVersions: [],
-      channel: "nightly",
-      versionOverride: "0.2.0",
-    }),
-  ).toThrow("only for latest");
-  expect(() =>
     planRelease({ ...request, publishedVersions: [], versionOverride: "0.0.9" }),
   ).toThrow("already been released");
 });
 
-test("a failed stable finalization prevents targeting that already released patch again", () => {
+test("a nightly override cannot bypass failed stable finalization", () => {
   expect(() =>
     planRelease({
       channel: "nightly",
       stableVersion: "0.1.0",
       publishedVersions: ["0.1.1"],
+      versionOverride: "0.2.0",
       date: "2026-11-02",
       runNumber: "43",
     }),

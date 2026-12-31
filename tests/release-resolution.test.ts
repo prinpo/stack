@@ -7,9 +7,10 @@ import { createTestDirectory } from "./test-utils/directory";
 
 test.each([
   { channel: "nightly", workflowChanged: false, versionOverride: "" },
+  { channel: "nightly", workflowChanged: false, versionOverride: "0.3.0" },
   { channel: "latest", workflowChanged: false, versionOverride: "" },
   { channel: "latest", workflowChanged: true, versionOverride: "" },
-  { channel: "latest", workflowChanged: false, versionOverride: "0.2.0" },
+  { channel: "latest", workflowChanged: false, versionOverride: "0.3.0" },
 ] as const)(
   "channel $channel selects source and version (workflows changed: $workflowChanged, override: $versionOverride)",
   async ({ channel, workflowChanged, versionOverride }) => {
@@ -29,8 +30,8 @@ test.each([
       git("add", "package.json");
       git("-c", "commit.gpgsign=false", "commit", "-m", "fixture: nightly source");
       const nightlySource = git("rev-parse", "HEAD");
-      git("tag", "v0.1.1-nightly.20261101.9");
-      git("tag", "v0.1.1-nightly.20261101.10");
+      git("tag", "v0.2.0-nightly.20261101.9");
+      git("tag", "v0.2.0-nightly.20261101.10");
       await writeFile(join(directory, "application.txt"), "New application changes\n");
       if (workflowChanged) {
         await mkdir(join(directory, ".github/workflows"), { recursive: true });
@@ -50,7 +51,7 @@ globalThis.fetch = async (input) => {
   const url = String(input);
   if (url.endsWith("actions/runs/123")) return Response.json({created_at: "2026-11-01T12:00:00Z"});
   if (url.startsWith("https://registry.npmjs.org/")) return Response.json({versions: {}, "dist-tags": {}});
-  if (url.endsWith("releases?per_page=100&page=1")) return Response.json([9,10].map(run => ({tag_name: "v0.1.1-nightly.20261101." + run, draft: false, prerelease: true, published_at: "2026-11-01T00:00:00Z"})));
+  if (url.endsWith("releases?per_page=100&page=1")) return Response.json([9,10].map(run => ({tag_name: "v0.2.0-nightly.20261101." + run, draft: false, prerelease: true, published_at: "2026-11-01T00:00:00Z"})));
   throw new Error("Unexpected request: " + url);
 };
 `,
@@ -69,7 +70,7 @@ globalThis.fetch = async (input) => {
             ...process.env,
             GH_TOKEN: "",
             RELEASE_CHANNEL: channel,
-            STABLE_VERSION_OVERRIDE: versionOverride,
+            RELEASE_VERSION_OVERRIDE: versionOverride,
             GITHUB_SHA: mainSource,
             GITHUB_REF: "refs/heads/main",
             GITHUB_RUN_ID: "123",
@@ -91,10 +92,12 @@ globalThis.fetch = async (input) => {
       const release = JSON.parse(await readFile(join(directory, "output/release.json"), "utf8"));
       expect(release.source).toBe(channel === "latest" ? nightlySource : mainSource);
       expect(release.version).toBe(
-        channel === "latest" ? versionOverride || "0.1.1" : "0.1.1-nightly.20261101.42",
+        channel === "latest"
+          ? versionOverride || "0.2.0"
+          : `${versionOverride || "0.2.0"}-nightly.20261101.42`,
       );
       expect(release.nightlyTag).toBe(
-        channel === "latest" ? "v0.1.1-nightly.20261101.10" : undefined,
+        channel === "latest" ? "v0.2.0-nightly.20261101.10" : undefined,
       );
     } finally {
       await rm(directory, { recursive: true, force: true });

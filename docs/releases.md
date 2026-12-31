@@ -4,14 +4,14 @@ Stack ships TypeScript source for Bun applications. There is no compiled library
 
 CI and release preparation use the PC's self-hosted runner, labelled `prinpo-stack`. The npm publishing job stays on a GitHub-hosted runner because npm trusted publishing does not support self-hosted runners. See [runner operation](self-hosted-runner.md) for setup, maintenance and troubleshooting.
 
-The manual **Release** workflow (`.github/workflows/release.yml`) has two inputs: **channel** and an optional **version** override for normal releases. Run it from branch **main** and choose one of two npm channels:
+The manual **Release** workflow (`.github/workflows/release.yml`) accepts a **channel** and an optional plain **version** (`x.y.z`) for either channel. Run it from branch **main** and choose one of two npm channels:
 
 | Channel   | Package version             | Git tag                      | GitHub Release                |
 | --------- | --------------------------- | ---------------------------- | ----------------------------- |
 | `nightly` | `0.1.1-nightly.20261101.42` | `v0.1.1-nightly.20261101.42` | Prerelease                    |
 | `latest`  | `0.1.1`                     | `v0.1.1`                     | Normal release, marked latest |
 
-The root `package.json.version` records the **last stable release**, not the next development version. With recorded stable version `0.1.0`, nightlies automatically target `0.1.1`. Do not manually bump the manifest after releasing: normal-release finalization records the shipped version for you. The private example has no version field and needs no version bookkeeping.
+The root `package.json.version` records the **last stable release**. Stable release finalization updates it automatically. Nightlies leave it unchanged. The private example has no version field and needs no version bookkeeping.
 
 Nightlies never run on a schedule. Every release request validates a tarball and proceeds to npm publication; there is no prepare-only mode. The UTC date comes from the workflow run's creation time; the final number is GitHub's workflow run number, preserved across job retries. Both channels share a concurrency group, and an active run is never cancelled by a newer request. GitHub may replace an older pending request when several runs queue; check the Actions page before assuming a queued release will execute. Manually pushed tags do not publish.
 
@@ -23,9 +23,11 @@ Link to the checklist from reference docs. The package already includes `docs/co
 
 ## Publish a nightly
 
-1. Open Actions → Release → Run workflow. Select branch **main** and channel **nightly**. Leave **version** empty; supplying it for a nightly is rejected.
-2. Run the workflow. It adds one patch to the recorded stable version, then adds the nightly suffix without changing the source checkout or committing a bump. Every nightly in the same development cycle uses that same next-patch base.
+1. Open Actions → Release → Run workflow. Select branch **main** and channel **nightly**.
+2. Leave **version** empty to use the higher of the next stable patch and the highest published nightly target. To preview a minor or major release, enter a target such as `0.2.0`. The workflow adds the `-nightly.YYYYMMDD.RUN_NUMBER` suffix.
 3. Inspect the run's checks and `release-package` artifact. It contains the exact `.tgz`, `SHA256SUMS` and `release.json` (version, source commit and originating run ID).
+
+**Check the target before publishing.** A nightly override must be at least the default target. Both npm versions and completed GitHub Releases count. For example, with stable `0.1.4`, the first nightly defaults to `0.1.5`. Once you publish `0.2.0-nightly.…`, later nightlies keep targeting `0.2.0` with **version** empty. You can repeat or raise the target, but you cannot return to `0.1.5` on this channel.
 
 Preparation runs all CI validation against the resolved source, then installs and validates the actual versioned release tarball. The consumer installs Stack from the local `.tgz`, not from the npm registry. Publication submits that preserved tarball with npm OIDC and provenance. A successful npm command is sufficient to create the Git tag and GitHub Release; the workflow does not wait for npm's public metadata or try to install the just-submitted version from npm. The GitHub Release carries the tested tarball, checksums and metadata. npm may make the version installable later, after processing.
 
@@ -35,7 +37,7 @@ Release notes compare against the previous published tag in the same channel. Th
 
 After testing the newest successful nightly, dispatch Release on **main** and select **latest**. The workflow automatically chooses the highest published nightly version. With **version** empty, it uses the version that nightly previewed: `v0.1.1-nightly.20261101.42` becomes `0.1.1`. Drafts, unpublished releases and non-nightly tags are excluded. If no successful nightly exists, the workflow explains that a nightly must be published first. If npm is still processing the nightly, its tested tarball is available as a GitHub Release asset.
 
-For a minor or major release, set **version** to a newer plain version such as `0.2.0`. The workflow still uses the selected nightly's exact source commit; only the final package version changes. A nightly named `0.1.1-nightly.…` can therefore become `0.2.0` through this override.
+If the nightly already previews `0.2.0`, leave **version** empty to promote it to `0.2.0`. You can still override the stable version at promotion time. For example, setting **version** to `0.2.0` promotes `0.1.5-nightly.…` to `0.2.0` using the selected nightly's exact source commit.
 
 The source commit must belong to `main` history. The final version must exceed the recorded stable version and all previously published normal versions. Both visible npm versions and completed GitHub Releases count for this policy, including successful submissions whose npm visibility is pending. The package is repacked with the final version and validated again. There is no manual tag or cross-run recovery field in the release form.
 
@@ -43,9 +45,9 @@ The source commit must belong to `main` history. The final version must exceed t
 
 After npm submission and GitHub Release publication succeed for **latest**, the **Record stable version** job checks out the current `main` and commits the released version in `package.json` as `chore(release): record vX.Y.Z`. A short-lived Release App token authenticates the push. The job runs on a GitHub-hosted runner and installs no project dependencies. The Bun lockfile does not record the root package version. Release preparation validates the package before publication, and the App's push triggers normal `main` CI.
 
-The finalizer re-fetches and reapplies the version change if a developer pushes to `main` concurrently. It never force-pushes, makes no duplicate commit on retry, and does not downgrade a newer stable version already recorded on `main`. A failed push leaves the published package and release intact. Rerun only the failed finalization job. New nightlies targeting an already shipped patch are blocked until bookkeeping is completed.
+The finalizer re-fetches and reapplies the version change if a developer pushes to `main` concurrently. It never force-pushes, makes no duplicate commit on retry, and does not downgrade a newer stable version already recorded on `main`. A failed push leaves the published package and release intact. Rerun only the failed finalization job. A published stable version ahead of the manifest blocks new nightlies, even with an override.
 
-After releasing `0.1.1`, the manifest records `0.1.1` and the next nightly automatically targets `0.1.2`. After an override to `0.2.0`, it automatically targets `0.2.1`. No development-version bump is needed.
+After promoting `0.2.0-nightly.…` to stable `0.2.0`, the manifest records `0.2.0` and the next nightly defaults to `0.2.1`. No development-version bump is needed.
 
 Register a private organization-owned GitHub App with repository **Contents** set to **Read and write** and webhooks disabled. Install it only on `prinpo/stack`. Add its numeric App ID and PEM private key as `RELEASE_APP_ID` and `RELEASE_APP_PRIVATE_KEY` in the repository's Actions secrets. Grant the App **Always allow** bypass on the `main` ruleset that requires `Check`. Keep branch deletion and force-push protections in a ruleset without that bypass.
 

@@ -9,7 +9,7 @@ on:
         options: [nightly, latest]
         default: nightly
       version:
-        description: Stable version override (for example 1.2.3). Defaults to the version the latest nightly previewed.
+        description: Optional x.y.z target. Nightlies keep the highest published target or advance to the next patch. Latest defaults to the nightly target.
         type: string
         required: false
 permissions:
@@ -53,7 +53,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_CHANNEL: ${{ inputs.channel }}
-          STABLE_VERSION_OVERRIDE: ${{ inputs.version }}
+          RELEASE_VERSION_OVERRIDE: ${{ inputs.version }}
         run: bun --no-env-file tools/scripts/release/main.ts resolve
       - uses: actions/checkout@v4
         with:
