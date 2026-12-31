@@ -67,7 +67,7 @@ Native Vite options remain available. Keep `dist/client/` for the standard Stack
 
 The `stack()` preset rejects server runtime imports by default, including in frontend-only apps. Development checks modules as Vite processes them, including hot updates. A lazy route may first report an error when you visit it. Run `bun run build` to check all reachable chunks, including split route components and web workers.
 
-Stack follows Vite resolution through aliases, linked workspace source, re-exports and literal dynamic imports. It also checks raw imports and literal `new URL("./file", import.meta.url)` asset references. The following modules are server-only.
+Stack follows Vite resolution through aliases, linked workspace source, re-exports and literal dynamic imports. Stack checks both the requested path and the physical target of a symlink. It also checks raw imports and direct asset references such as `new URL("./file", import.meta.url)`, CSS `url(...)` and HTML `<img src="...">`. The following modules are server-only.
 
 - Application and workspace `src/server/` trees, `src/server.ts` and files such as `billing.server.ts` or `mail.server.tsx`. Only the final suffix before the extension marks a file. A flat route such as `admin.server.status.tsx` remains valid.
 - Files under `env/server/` and the server schema path selected with `api.serverEnv`.
@@ -101,7 +101,7 @@ export const api = treaty<App>(window.location.origin);
 
 Use whole-statement `import type` and `export type` for server contracts. With verbatim module syntax, inline type specifiers can leave a side-effect import. Keep runtime dependencies out of the entire shared module, including unused re-exports.
 
-This check covers imports that Vite resolves in its browser graph. Native Bun servers and workers can still import shared values and browser-compatible clients. Stack does not apply a reverse ban on `*.client.*` in Bun. Files copied as public assets, arbitrary computed URLs, prebuilt library internals and unrelated build tools are outside this check. Keep secrets in server configuration and enforce authorization in the backend.
+This check covers imports that Vite resolves in its browser graph. Native Bun servers and workers can still import shared values and browser-compatible clients. Stack does not apply a reverse ban on `*.client.*` in Bun. Files copied as public assets, arbitrary computed URLs, assets introduced by later plugin transforms, prebuilt library internals and unrelated build tools are outside this check. Keep secrets in server configuration and enforce authorization in the backend.
 
 ## Browser entry and mounting
 

@@ -296,3 +296,119 @@ test.each([
     /Server-only import in browser code:[\s\S]*src\/main.ts[\s\S]*import type/,
   );
 });
+
+test.each([true, false])(
+  "links to server code stay private with preserveSymlinks=%s",
+  async (preserveSymlinks) => {
+    const app = await application(
+      {
+        "src/main.ts": 'import {token} from "./shared"; console.log(token);',
+      },
+      { preserveSymlinks },
+    );
+    await symlink("server/private.ts", join(app.root, "src/shared.ts"));
+    await expect(app.build()).rejects.toThrow("src/server/private.ts");
+    const server = await app.dev();
+    await expect(server.transformRequest("/main.ts")).rejects.toThrow("src/server/private.ts");
+  },
+);
+
+test("a server path stays private when the file links outside the server tree", async () => {
+  const app = await application({
+    "src/main.ts": 'import "./server/link";',
+    "src/shared.ts": 'console.log("SERVER_PRIVATE");',
+  });
+  await symlink("../shared.ts", join(app.root, "src/server/link.ts"));
+  await expect(app.build()).rejects.toThrow("src/server/link");
+  const server = await app.dev();
+  await expect(server.transformRequest("/main.ts")).rejects.toThrow("src/server/link");
+});
+
+test.each(["env/server", "custom/backend", "env/common"])(
+  "symlinked server ENV rejects imports through %s",
+  async (dir) => {
+    const app = await application(
+      {
+        "src/main.ts": `import env from "../${dir}/.env?raw";console.log(env);`,
+        "env/common/.env": "TOKEN=SERVER_PRIVATE",
+      },
+      { serverEnv: "custom/backend" },
+    );
+    await symlink("common", join(app.root, "env/server"), "dir");
+    await mkdir(join(app.root, "custom"));
+    await symlink("../env/common", join(app.root, "custom/backend"), "dir");
+    await expect(app.build()).rejects.toThrow("Use a public accessor");
+    const server = await app.dev();
+    await expect(server.transformRequest("/main.ts")).rejects.toThrow("Server-only import");
+  },
+);
+
+test("an optimized package symlink cannot expose a server entry", async () => {
+  const app = await application(
+    {
+      "src/main.ts": 'import {token} from "@demo/private"; console.log(token);',
+      "src/server/package.json": JSON.stringify({
+        name: "@demo/private",
+        type: "module",
+        exports: "./private.ts",
+      }),
+    },
+    { preserveSymlinks: true, include: ["@demo/private"] },
+  );
+  await mkdir(join(app.root, "node_modules/@demo"), { recursive: true });
+  await symlink(join(app.root, "src/server"), join(app.root, "node_modules/@demo/private"), "dir");
+  await expect(app.build()).rejects.toThrow("src/server/private.ts");
+  const server = await app.dev();
+  await expect(server.transformRequest("/main.ts")).rejects.toThrow("src/server/private.ts");
+});
+
+test("an optimized workspace package cannot link into a server directory", async () => {
+  const app = await workspace(
+    {
+      "packages/shared/src/index.ts": 'export { token } from "./shared";',
+    },
+    { preserveSymlinks: true, include: ["@demo/shared"] },
+  );
+  await symlink("server/token.ts", join(app.root, "packages/shared/src/shared.ts"));
+  await expect(app.build()).rejects.toThrow("src/server/token.ts");
+  const server = await app.dev();
+  const entry = await server.transformRequest("/main.ts");
+  const url = entry?.code.match(/from "([^"]+shared[^"]*)"/)?.[1];
+  expect(url).toContain(".vite/deps/");
+  await expect(server.transformRequest(url!)).rejects.toThrow("src/server/token.ts");
+});
+
+test.each(["", "?inline", "?no-inline"])(
+  "CSS and HTML cannot publish server source as assets (%s)",
+  async (query) => {
+    const app = await application({
+      "src/main.ts": 'import "./style.css";',
+      "src/style.css": `body { background: url("./server/private.ts${query}"); }`,
+    });
+    await expect(app.build()).rejects.toThrow("src/server/private.ts");
+    await app.write("src/index.html", `<img src="./server/private.ts${query}">`);
+    await expect(app.build()).rejects.toThrow("src/server/private.ts");
+    const server = await app.dev();
+    await expect(server.transformRequest("/style.css")).rejects.toThrow("src/server/private.ts");
+    await expect(
+      server.transformIndexHtml("/index.html", `<img src="./server/private.ts${query}">`),
+    ).rejects.toThrow("src/server/private.ts");
+  },
+);
+
+test("ordinary shared symlinks, image URLs and comments remain browser-safe", async () => {
+  const app = await application(
+    {
+      "src/index.html":
+        '<!-- <img src="./server/private.ts"> --><img src="./public-link.svg"><script type="module" src="/main.ts"></script>',
+      "src/main.ts": 'import "./style.css";import "./shared";',
+      "src/message.ts": 'console.log("public");',
+      "src/style.css": '/* url("./server/private.ts") */body{background:url(./public-link.svg)}',
+      "src/logo.svg": '<svg xmlns="http://www.w3.org/2000/svg"></svg>',
+    },
+    { preserveSymlinks: true },
+  );
+  await symlink("message.ts", join(app.root, "src/shared.ts"));
+  await symlink("logo.svg", join(app.root, "src/public-link.svg"));
+  await app.build();
+});
