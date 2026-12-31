@@ -1,4 +1,5 @@
 import type { BetterAuthOptions } from "@prinpo/stack/auth";
+import type { EmailClient } from "@prinpo/stack/email";
 
 import { sendResetPassword, sendVerificationEmail } from "@prinpo/stack/auth";
 import { drizzleAdapter } from "@prinpo/stack/auth/adapters/drizzle";
@@ -7,30 +8,34 @@ import { organization } from "@prinpo/stack/auth/plugins/organization";
 
 type AuthDelivery = {
   baseURL: string;
-  send(to: string, subject: string, text: string): Promise<void>;
+  email: EmailClient;
 };
 
 export function createAuthOptions(delivery?: AuthDelivery) {
+  async function send(to: string, subject: string, text: string) {
+    await delivery?.email.send({ to, subject, text });
+  }
+
   return {
     database: drizzleAdapter({}, { provider: "sqlite" }),
     emailAndPassword: {
       enabled: true,
       sendResetPassword: sendResetPassword(
-        delivery && (({ user, url }) => delivery.send(user.email, "Reset your password", url)),
+        delivery && (({ user, url }) => send(user.email, "Reset your password", url)),
       ),
     },
     emailVerification: {
       sendVerificationEmail: sendVerificationEmail(
-        delivery && (({ user, url }) => delivery.send(user.email, "Verify your email", url)),
+        delivery && (({ user, url }) => send(user.email, "Verify your email", url)),
       ),
     },
     plugins: [
       emailOTP({
         sendVerificationOTP:
-          delivery && (({ email, otp }) => delivery.send(email, "Your verification code", otp)),
+          delivery && (({ email, otp }) => send(email, "Your verification code", otp)),
       }),
       magicLink({
-        sendMagicLink: delivery && (({ email, url }) => delivery.send(email, "Sign in", url)),
+        sendMagicLink: delivery && (({ email, url }) => send(email, "Sign in", url)),
       }),
       organization({
         sendInvitationEmail:
@@ -38,7 +43,7 @@ export function createAuthOptions(delivery?: AuthDelivery) {
           (({ email, id }) => {
             const url = new URL("/invitation", delivery.baseURL);
             url.searchParams.set("id", id);
-            return delivery.send(email, "Organization invitation", url.href);
+            return send(email, "Organization invitation", url.href);
           }),
       }),
       lastLoginMethod(),

@@ -17,6 +17,7 @@ related:
       env.md,
       database.md,
       auth.md,
+      email.md,
       logger.md,
       jobs.md,
       development.md,
@@ -40,6 +41,7 @@ A **Block** is a composable Stack capability, usable independently wherever its 
 | Varlock environment                | `@prinpo/stack/env`, `/env/server`, `/env/vite`, `/env/defaults` | [Environment](env.md)           |
 | Drizzle database                   | `@prinpo/stack/database`, matching `/database/*` ORM subpaths    | [Database](database.md)         |
 | BullMQ background jobs             | `@prinpo/stack/jobs`, `/jobs/client`, `/jobs/elysia`             | [Background jobs](jobs.md)      |
+| Email delivery                     | `@prinpo/stack/email`, `/email/nodemailer`                       | [Email](email.md)               |
 | Better Auth                        | `@prinpo/stack/auth` and supported auth subpaths below           | [Authentication](auth.md)       |
 | i18n with General Translation      | `@prinpo/stack/i18n`, `/i18n/react`, `/i18n/server`              | [Internationalization](i18n.md) |
 | evlog logging                      | `@prinpo/stack/logger`, `/logger/elysia`, `/logger/client`       | [Logging](logger.md)            |
@@ -55,6 +57,7 @@ A **Block** is a composable Stack capability, usable independently wherever its 
 | Query connector   | `createEdenOptionsProxy`, `createEdenContext`, `createEdenTanStackQuery`, `edenQueryOptions`, `edenMutationOptions`, `edenInfiniteQueryOptions`, `getQueryKey`, `getMutationKey`; option, key, decorator, inference and utility types                                                                           | [Eden Query](eden-query.md)     |
 | Environment       | `ENV`, `PublicTypedEnvSchema`, `TypedEnvSchema`; `ServerEnvOptions`, `loadServerEnv`, `loadStaticEnv`, `readServerConnection`, `readJobsShutdownTimeout`, `readClientEnv`, `readLogDirectory`, `validateClientEnv`, `validateEnvCodegenPaths`; `varlockVitePlugin`, `VarlockVitePluginOptions`; defaults schema | [Environment](env.md)           |
 | Database          | `defineConfig`, `DatabaseConfig`; native ORM root, dialects, drivers, migrators, relations and schema-validation subpaths                                                                                                                                                                                       | [Database](database.md)         |
+| Email             | `createEmail`, `smtp`, `resend`, `postmark`, `sendGrid`, `mailbox`, `EmailClient`, `EmailMessage`, `EmailAdapter`, `EmailResult`, `EmailError`; native Nodemailer                                                                                                                                               | [Email](email.md)               |
 | Auth server       | `DevAuthIdentities`, `createAuthHelpers`; bound `getSession`, `getUser`, `requireSession`, `getOrganizationBySlug`, `requireOrganization`, `getMembership`, `requireMembership`, `elysia`, `validate`                                                                                                           | [Authentication](auth.md)       |
 | Auth delivery     | `authDelivery`, `sendResetPassword`, `sendVerificationEmail`, `validateAuthDelivery`; wrapped `magicLink`, `emailOTP`, `organization`, `sendInvitationEmail`                                                                                                                                                    | [Authentication](auth.md)       |
 | Auth browser      | `organizationBySlug`, `useOrganizationBySlug`; native clients and plugins                                                                                                                                                                                                                                       | [Authentication](auth.md)       |

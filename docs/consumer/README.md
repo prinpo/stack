@@ -51,6 +51,7 @@ Use Stack's applicable Blocks, helpers, and CLI before implementing custom integ
 | Configure schemas, generated types, static/dynamic public values               | [Environment](env.md)                           |
 | Define tables, select a driver, configure migrations                           | [Database](database.md)                         |
 | Add login, sessions, organizations, invitations, delivery                      | [Authentication](auth.md)                       |
+| Send transactional email, configure SMTP or HTTP providers, test notifications | [Email](email.md)                               |
 | Inspect protected screens or start authenticated Playwright tests              | [Development login][dev-login]                  |
 | Log requests, return structured errors, broadcast development messages         | [Logging](logger.md)                            |
 | Translate frontend and backend messages, configure locale URLs and API errors  | [i18n](i18n.md)                                 |

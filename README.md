@@ -54,7 +54,7 @@ Stack requires Bun. Linux is the tested CLI platform; other operating systems ar
 
 Use the application's installed executable with `bunx --no-install stack`, or from package scripts. See [application configuration](docs/consumer/application-patterns.md) for standalone manifests and [CLI workflows](docs/consumer/cli.md) for diagnostics, logs, schema operations, development, and builds.
 
-Blocks remain independently composable wherever their underlying libraries allow. Applications own product UI, business rules, provider integrations, and deployment infrastructure.
+Blocks remain independently composable wherever their underlying libraries allow. The [Email Block](docs/consumer/email.md) sends notifications and Auth messages through SMTP, Resend, Postmark, SendGrid or a custom adapter. Applications own product UI, business rules, provider integrations, and deployment infrastructure.
 
 ## Attribution
 

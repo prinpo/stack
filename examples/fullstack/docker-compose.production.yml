@@ -23,7 +23,7 @@ services:
     command: [start]
     environment:
       <<: *environment
-      EXAMPLE_AUTH_MAIL_URL: http://mailpit:8025
+      EXAMPLE_AUTH_MAIL_URL: smtp://mailpit:1025
     ports:
       - "127.0.0.1:${STACK_HTTP_PORT:-3000}:3000"
     healthcheck:

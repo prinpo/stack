@@ -14,6 +14,7 @@ related:
   links:
     - database.md
     - env.md
+    - email.md
     - cli.md
     - logger.md
     - application-patterns.md
@@ -234,7 +235,7 @@ Each callback preserves native arguments and awaits the supplied sender. During 
 
 Supplying a sender enables transport only; it does not enable an auth method. Sender failures retain native behavior. Console delivery alone does not establish successful email transport. Built applications disable development delivery regardless of runtime mode.
 
-For production, pass application email callbacks into the helpers and plugin options. Keep runtime transport/credentials out of generation-time imports; runtime composition may replace the callback or plugin configuration while retaining the same schema-producing options. Applications own email provider selection, message contents, and transport configuration. The fullstack example reads its Mailpit endpoint from the generated server `ENV.EXAMPLE_AUTH_MAIL_URL`. Local build preview starts Mailpit through Compose and exercises real delivery to its inbox.
+For production, pass application email callbacks into the helpers and plugin options. The optional [Email Block](email.md#auth-callbacks) supplies a shared client for SMTP, Resend, Postmark, SendGrid and application adapters. Keep runtime transport/credentials out of generation-time imports; runtime composition may replace the callback or plugin configuration while retaining the same schema-producing options. Applications own email provider selection, message contents, and transport configuration. The fullstack example reads its local Mailpit SMTP endpoint from the generated server `ENV.EXAMPLE_AUTH_MAIL_URL`. Local build preview starts Mailpit through Compose and exercises real delivery to its inbox.
 
 `authHelpers.elysia()` registers a validation gate that `startServer` awaits after native plugin initialization and before listening. A configured wrapped flow without a sender fails production/built startup. Standalone native hosts must `await authHelpers.validate()` at their corresponding pre-listen boundary; it awaits native context initialization before calling `validateAuthDelivery`. The lower-level function takes already-composed native options and does not initialize plugins itself. Builds and schema generation need no senders. Native callbacks outside Stack's wrappers retain their native behavior.
 
