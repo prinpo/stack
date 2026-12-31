@@ -90,6 +90,19 @@ if (await response.text() !== "packed" || isStructuredApiError(null)) throw new 
 `,
     );
     command(["bun", "--no-env-file", "backend.ts"], consumer, env);
+    const packageRoot = join(consumer, "node_modules/@prinpo/stack");
+    await mkdir(join(consumer, "src"), { recursive: true });
+    await writeFile(
+      join(consumer, "src/email.ts"),
+      `${await documentedExample(packageRoot, "email.md", "Send a notification", "ts")}
+import nodemailer, { createTransport } from "@prinpo/stack/email/nodemailer";
+if (nodemailer.createTransport !== createTransport) throw new Error("Broken Nodemailer forwarding");
+const transport = createTransport({ jsonTransport: true });
+const info = await transport.sendMail({ from: "sender@example.test", to: "ada@example.test", text: "local" });
+if (!info.message) throw new Error("Missing native Nodemailer transport");
+`,
+    );
+    command(["bun", "--no-env-file", "src/email.ts"], consumer, env);
     const cli = join(consumer, "node_modules/.bin/stack");
     if (!command([cli, "--version"], consumer, env).includes(version))
       throw new Error("Installed CLI reports the wrong version");
@@ -97,7 +110,6 @@ if (await response.text() !== "packed" || isStructuredApiError(null)) throw new 
       throw new Error("Installed i18n command reports the wrong GT version");
 
     // Add the application's UI peers and toolchain only after backend-only validation.
-    const packageRoot = join(consumer, "node_modules/@prinpo/stack");
     const documentedManifest = JSON.parse(
       await documentedExample(packageRoot, "application-patterns.md", "package.json", "json"),
     );
@@ -127,7 +139,6 @@ if (await response.text() !== "packed" || isStructuredApiError(null)) throw new 
       env,
     );
     await validateInitializer(tarball, version, cli, env);
-    await mkdir(join(consumer, "src"), { recursive: true });
     await writeFile(
       join(consumer, "src/index.html"),
       await documentedExample(packageRoot, "frontend.md", "Browser entry and mounting", "html"),

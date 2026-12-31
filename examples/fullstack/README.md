@@ -180,7 +180,13 @@ Start `bun run dev` and open `/auth`. Use password signup/sign-in, OTP, magic li
 
 `src/client/auth.ts` is the browser client. `src/server/auth/config.ts` exports connection-free native options for offline schema generation. `src/server/auth/instance.ts` supplies the app-owned SQLite connection and runtime credentials. Run `bun run stack auth generate --yes` after changing native additional fields or plugins, then `bun run stack db generate --name auth-change` and `bun run stack db migrate`. Never hand-edit `src/server/database/auth.generated.ts`.
 
-The production Compose demo sets `EXAMPLE_AUTH_MAIL_URL` to its Mailpit service. For a standalone demo, set that URL in the production Varlock profile before starting HTTP. For real delivery, provide your sender to `createAuthOptions` and set deployment-specific `BETTER_AUTH_SECRET` and `BETTER_AUTH_URL`. Social providers can be added through native `socialProviders` runtime options and `authClient.signIn.social`; no OAuth credentials are needed to run the example. See the [Auth guide](../../docs/consumer/auth.md).
+The [Email Block](../../docs/consumer/email.md) handles all five delivery callbacks. Preview sends through Mailpit at `smtp://127.0.0.1:1025`. Production Compose sets `EXAMPLE_AUTH_MAIL_URL=smtp://mailpit:1025`. Change any older HTTP override to an SMTP URL without credentials. Port 8025 still serves the inbox. This demo permits plaintext SMTP only for local testing. For real delivery, pass a configured email client to `createAuthOptions` and set deployment-specific `BETTER_AUTH_SECRET` and `BETTER_AUTH_URL`. Social providers can be added through native `socialProviders` runtime options and `authClient.signIn.social`; no OAuth credentials are needed to run the example. See the [Auth guide](../../docs/consumer/auth.md).
+
+Use the same client for an application notification. With preview running, run this from `examples/fullstack` to send a sample export link to the local inbox.
+
+```sh
+bun --no-env-file --eval 'import { mailpitEmail, notifyExportReady } from "./src/server/email"; await notifyExportReady(mailpitEmail("smtp://127.0.0.1:1025"), "ada@example.test", new URL("http://localhost:3000/exports/1"))'
+```
 
 ## Background workers
 
