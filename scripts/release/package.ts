@@ -75,6 +75,15 @@ const require = createRequire(import.meta.url);
 let reactInstalled = false;
 try { require.resolve("react"); reactInstalled = true; } catch {}
 if (reactInstalled) throw new Error("Backend-only validation must run without React");
+const formsBuild = await Bun.build({
+  entrypoints: ["forms", "forms/typebox", "forms/zod"].map(path => require.resolve("@prinpo/stack/" + path)),
+  target: "browser", metafile: true,
+});
+if (!formsBuild.success) throw new AggregateError(formsBuild.logs, "Forms browser build failed");
+for (const path of Object.keys(formsBuild.metafile.inputs)) {
+  if (["/elysia/", "/bullmq/", "/react/", "/drizzle-orm/", "/forms/elysia.ts"].some(part => path.includes(part)))
+    throw new Error("Unexpected forms dependency: " + path);
+}
 const pkg = await import("@prinpo/stack/package.json");
 if (pkg.version !== ${JSON.stringify(version)}) throw new Error("Wrong package version");
 if(eq !== upstreamEq || typeof sql !== "function" || typeof defineRelations !== "function") throw new Error("Broken database core forwarding");
@@ -103,6 +112,9 @@ if (!info.message) throw new Error("Missing native Nodemailer transport");
 `,
     );
     command(["bun", "--no-env-file", "src/email.ts"], consumer, env);
+    const forms = await documentedExample(packageRoot, "forms.md", "Try a complete request", "ts");
+    await writeFile(join(consumer, "src/forms.ts"), forms);
+    command(["bun", "--no-env-file", "src/forms.ts"], consumer, { ...env, NODE_ENV: "production" });
     const cli = join(consumer, "node_modules/.bin/stack");
     if (!command([cli, "--version"], consumer, env).includes(version))
       throw new Error("Installed CLI reports the wrong version");

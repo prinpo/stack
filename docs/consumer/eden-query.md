@@ -22,6 +22,8 @@ related:
 
 `@prinpo/stack/query` exports native TanStack React Query and Stack's maintained Eden connector. Use it for API queries, mutations, cache invalidation, and Router loader integration. Native Eden remains separately available through `@prinpo/stack/client` for requests without Query.
 
+For form submissions, use [headless form helpers](forms.md) to display nested field messages from the mutation error.
+
 ## Shared client and provider
 
 Create one factory result in the browser application's `src/client.ts`:

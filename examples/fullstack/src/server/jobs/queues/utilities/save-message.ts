@@ -1,8 +1,8 @@
 import { eq } from "@prinpo/stack/database";
 import { withStoredResult } from "@prinpo/stack/jobs";
 
+import { saveMessageInput } from "../../../../validation/messages";
 import { jobResults } from "../../../database/schema";
-import { saveMessageInput } from "../../../validation/messages";
 import { appJob } from "../../context";
 
 export const saveMessage = appJob({

@@ -1,4 +1,6 @@
 {
   "about": "How it connects",
-  "language": "Language"
+  "language": "Language",
+  "nameRequired": "Give your notebook a name.",
+  "saveFailed": "Could not save your notebook. Try again."
 }

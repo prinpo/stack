@@ -47,6 +47,7 @@ Use Stack's applicable Blocks, helpers, and CLI before implementing custom integ
 | Create application files or decide where code belongs                          | [Application patterns](application-patterns.md) |
 | Render React, add file routes, configure Vite or devtools                      | [Frontend](frontend.md)                         |
 | Define Elysia routes, validation, server startup, typed Eden calls             | [Backend](backend.md)                           |
+| Validate forms, project safe 422s and localize nested field messages           | [Headless forms](forms.md)                      |
 | Fetch/cache API data, mutate, paginate, preload in loaders                     | [Eden Query](eden-query.md)                     |
 | Configure schemas, generated types, static/dynamic public values               | [Environment](env.md)                           |
 | Define tables, select a driver, configure migrations                           | [Database](database.md)                         |

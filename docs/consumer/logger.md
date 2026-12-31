@@ -120,7 +120,7 @@ This is structural recognition, not proof of evlog provenance. Status 503 alone 
 
 ## Framework errors and serving
 
-Native returned or thrown `status(...)` responses keep their statuses and bodies. Native validation responses remain intact. Customize other failures with a static map:
+Native returned or thrown `status(...)` responses keep their statuses and bodies. Native validation responses remain intact unless a route opts into [form responses](forms.md). Form validation projects approved fields and codes before logging. Native Elysia validation messages can include submitted data. Customize other failures with a static map:
 
 ```ts
 logger({
@@ -152,7 +152,7 @@ bunx --no-install stack logs <request-id> --json
 
 Use a shared declared `LOG_DIR` for runtime persistence and commands, or set an explicit native `persistence.dir`. An explicit logger directory overrides `LOG_DIR`; the CLI's `--dir` must match when diagnosing those files. A custom `drain` still runs after the development file drain. Runtime logging needs no CLI. Production uses native JSON stdout and the Stack CLI supplies no remote aggregation.
 
-Streaming integration, stream completion/cancellation diagnostics, browser log collection, external services, validation rewriting, and application feedback/actions remain deferred. Stream bodies retain native Elysia handling and are not intercepted.
+Streaming integration, stream completion/cancellation diagnostics, browser log collection, external services and application feedback/actions remain deferred. Stream bodies retain native Elysia handling and are not intercepted.
 
 ## Explicit server-to-browser development logs
 

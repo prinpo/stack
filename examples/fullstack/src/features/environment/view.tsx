@@ -1,10 +1,13 @@
+import { getFieldMessages, getFormMessages, parseFormError } from "@prinpo/stack/forms";
 import { useMutation, useQuery } from "@prinpo/stack/query";
 import { useState } from "react";
 
 import { eden } from "../../client";
 import { ENV } from "../../env-gen/client";
+import { i18n } from "../../i18n/client";
 
 export function EnvironmentSandbox() {
+  const t = i18n.useTranslations();
   const serverEnv = useQuery({ ...eden.env.get.queryOptions(), enabled: false });
   const notes = useQuery(eden.notes.get.queryOptions());
   const notebooks = useQuery(eden.notebooks.get.queryOptions());
@@ -30,6 +33,11 @@ export function EnvironmentSandbox() {
     }),
   );
 
+  const issues = addNotebook.isError ? parseFormError(addNotebook.error, t("saveFailed")) : [];
+  const nameMessages = getFieldMessages(issues, "name", ({ code }) =>
+    code === "too_small" ? t("nameRequired") : undefined,
+  );
+
   return (
     <>
       <section>
@@ -49,10 +57,19 @@ export function EnvironmentSandbox() {
             <input
               value={notebookName}
               maxLength={100}
-              onChange={(event) => setNotebookName(event.target.value)}
+              aria-invalid={nameMessages.length > 0}
+              aria-describedby="name-error"
+              onChange={(event) => {
+                if (addNotebook.isError) addNotebook.reset();
+                setNotebookName(event.target.value);
+              }}
               required
             />
           </label>
+          <span id="name-error" role="alert">
+            {nameMessages.join(" ")}
+          </span>
+          <span role="alert">{getFormMessages(issues).join(" ")}</span>
           <button type="submit" disabled={addNotebook.isPending}>
             {addNotebook.isPending ? "Creating…" : "Create notebook"}
           </button>
@@ -87,7 +104,7 @@ export function EnvironmentSandbox() {
             {addNote.isPending ? "Saving…" : "Save note"}
           </button>
         </form>
-        {(notes.isError || notebooks.isError || addNote.isError || addNotebook.isError) && (
+        {(notes.isError || notebooks.isError || addNote.isError) && (
           <p role="alert">Could not load or save notebooks and notes. Please try again.</p>
         )}
         <ul>

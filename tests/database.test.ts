@@ -799,7 +799,24 @@ test("the full-stack example upgrades old notes and loads notebook relations in 
       body: JSON.stringify({ name }),
     });
     expect(rejected.status).toBe(422);
+    expect(await rejected.json()).toEqual({
+      code: "INVALID_FORM",
+      issues: [{ path: ["name"], code: name.length > 100 ? "too_big" : "too_small" }],
+    });
   }
+  const invalidNote = await fetch(origin + "/api/notes", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ text: "", notebookId: 0 }),
+  });
+  expect(invalidNote.status).toBe(422);
+  expect(await invalidNote.json()).toEqual({
+    code: "INVALID_FORM",
+    issues: [
+      { path: ["text"], code: "too_small" },
+      { path: ["notebookId"], code: "invalid" },
+    ],
+  });
   expect(await post("/api/notes", { text: "related note", notebookId: 1 })).toEqual([
     { id: 2, text: "related note", notebookId: 1 },
   ]);
