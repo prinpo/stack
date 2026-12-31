@@ -37,6 +37,8 @@ function createRuntime<Q extends QueueDefinitions>(
   options: CreateJobsOptions<Q>,
   mode: "producer" | "worker" | "check",
 ): JobsRuntime<Q> {
+  if (process.env._STACK_JOBS_DASHBOARD === "1")
+    throw new Error("Cannot start jobs from a dashboard registry. Import only definitions.");
   const names = new Set<string>();
   for (const [alias, definition] of Object.entries(options.queues)) {
     if (alias === "then")

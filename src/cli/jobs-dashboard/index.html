@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Jobs · Prinpo Stack</title>
+    <link rel="stylesheet" href="/dashboard.css" />
+    <script type="module" src="/dashboard.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <svg
+          viewBox="0 0 32 32"
+          width="31"
+          height="31"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2.4"
+          stroke-linejoin="round"
+        >
+          <path fill="currentColor" d="M3 9 16 2l13 7-13 7z" />
+          <path d="m3 16 13 7 13-7M3 23l13 7 13-7" />
+        </svg>
+        Stack <span>/</span> Jobs
+      </div>
+      <div id="target"></div>
+      <div class="controls">
+        <span id="status" role="status">Connecting…</span><button id="live">Pause</button
+        ><button id="refresh" aria-label="Refresh now" title="Refresh now">↻</button>
+      </div>
+    </header>
+    <div id="notice" role="alert" hidden></div>
+    <div id="workspace" hidden>
+      <aside>
+        <h2>Queues <span id="count"></span></h2>
+        <nav aria-label="Queues" id="queues"></nav>
+      </aside>
+      <main>
+        <section id="heading"></section>
+        <section id="totals" aria-label="Job counts"></section>
+        <section class="panel">
+          <nav id="tabs" aria-label="Queue views"></nav>
+          <div id="filters">
+            <form id="search">
+              <input
+                type="search"
+                autocomplete="off"
+                placeholder="Filter by name or ID"
+                aria-label="Filter this page by name or ID"
+                maxlength="512"
+                id="term"
+              /><button title="Open exact job ID across all states" id="find">Open ID</button>
+            </form>
+            <select id="state" aria-label="Job state"></select>
+          </div>
+          <div id="rows"></div>
+          <div id="pager"></div>
+        </section>
+        <footer>
+          Counts reflect retained jobs. Automatic removal and cleanup can change this view.
+        </footer>
+      </main>
+    </div>
+    <dialog aria-labelledby="jobTitle">
+      <div class="dialogBar">
+        <h2 id="jobTitle">Job details</h2>
+        <button id="close" aria-label="Close details">×</button>
+      </div>
+      <div id="details"></div>
+    </dialog>
+  </body>
+</html>

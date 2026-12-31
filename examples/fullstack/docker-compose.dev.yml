@@ -12,6 +12,7 @@ services:
       timeout: 1s
       retries: 20
   queuedash:
+    profiles: [queuedash]
     image: ghcr.io/alexbudure/queuedash:latest
     ports:
       - "127.0.0.1:3001:3000"

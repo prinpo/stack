@@ -10,6 +10,8 @@ export async function startJobsWorker<const Q extends QueueDefinitions>(
   load: () => Promise<{ jobs: CreateJobsOptions<Q> }>,
   { env }: { env?: Omit<ServerEnvOptions, "client"> } = {},
 ) {
+  if (process.env._STACK_JOBS_DASHBOARD === "1")
+    throw new Error("Cannot start jobs from a dashboard registry. Import only definitions.");
   const check = process.env._STACK_JOBS_CHECK === "1";
   const loading = loadServerEnv({ ...env, client: false })
     .then(load)
