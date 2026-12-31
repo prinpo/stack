@@ -224,14 +224,16 @@ export function Dashboard({ token }: { token: string }) {
           <img className="hidden dark:block" src="/prinpo-dark.svg" alt="Prinpo" /> Stack{" "}
           <span>/</span> <b>Workers</b>
         </div>
-        {data?.remote && (
-          <Badge variant="outline" className="warning">
-            Remote · {data.profile}
-          </Badge>
-        )}
-        {data?.payloads && <Badge variant="destructive">Payloads visible</Badge>}
         {data?.redisUri && (
           <div className="redis-uri muted">
+            {data.remote && (
+              <Badge variant="outline" className="warning max-w-[45%]">
+                Remote ·{" "}
+                <span className="truncate" title={data.profile}>
+                  {data.profile}
+                </span>
+              </Badge>
+            )}
             <Database aria-hidden="true" />
             <code title={data.redisUri}>{data.redisUri}</code>
           </div>
@@ -246,14 +248,7 @@ export function Dashboard({ token }: { token: string }) {
               onClick={() => setLive(!live)}
             >
               <span className="dot" data-status={status} />
-              {status === "Paused" ? (
-                <>
-                  <span className="hidden sm:inline">Updates paused</span>
-                  <span className="sm:hidden">Paused</span>
-                </>
-              ) : (
-                status
-              )}
+              <span className="min-w-[7ch]">{status}</span>
               {data && <time>{new Date(data.time).toLocaleTimeString([], { hour12: false })}</time>}
               {live ? <Pause /> : <Play />}
             </Button>

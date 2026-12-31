@@ -480,7 +480,6 @@ h1 {
 }
 [data-status="Live"] {
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 12%, transparent);
-  margin-right: 3px;
 }
 .plot-tooltip {
   background: var(--card);
@@ -891,10 +890,6 @@ pre {
   }
   .queue-tabs {
     scroll-margin-top: calc(var(--bar) + 54px);
-  }
-  header [data-slot="badge"] {
-    order: 4;
-    max-width: 95%;
   }
   main {
     padding: 14px 12px;

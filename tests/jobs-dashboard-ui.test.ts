@@ -80,6 +80,22 @@ test("the jobs dashboard compares attempts made to the limit and reports starts 
   expect(document.querySelector("details, summary")).toBeNull();
 });
 
+test("payload visibility stays in the sidebar when automatic updates are toggled", async () => {
+  vi.stubGlobal("fetch", async () =>
+    Response.json({ ...snapshot, remote: true, redisUri: "rediss://example/4", payloads: true }),
+  );
+  render(createElement(Dashboard, { token: "private" }));
+  await screen.findByText("requeued");
+  const header = screen.getByRole("banner");
+  const sidebar = screen.getByRole("complementary");
+  for (const action of ["Pause", "Resume"]) {
+    expect(header.textContent).not.toContain("Payloads");
+    expect(header.textContent).toContain("Remote · development");
+    expect(sidebar.textContent).toContain("Payloads visible");
+    fireEvent.click(within(header).getByLabelText(`${action} automatic updates`));
+  }
+});
+
 test("period and state filters request the selected view while automatic updates are paused", async () => {
   const fetch = mount();
   await screen.findByText("requeued");
