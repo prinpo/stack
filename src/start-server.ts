@@ -12,6 +12,7 @@ import {
   jobsCleanupTimeoutMs,
   startApplicationJobs,
 } from "./jobs/lifecycle";
+import { prepareServerPort } from "./ports";
 import { type ServeAppPluginsOptions, serveAppPlugin } from "./serve-app";
 import { assertStartupAllowed } from "./startup-guard";
 import { duration, shutdownDeadline } from "./timeouts";
@@ -95,6 +96,7 @@ export async function startServer<App extends AnyElysia>(
   process.on("SIGINT", interrupt);
   process.on("SIGTERM", terminate);
   try {
+    using _port = await prepareServerPort(selected?.server);
     const config = await loadServerEnv(selected);
     if (config.mode === "production") await migrateProductionDatabase(stopping.signal);
     stopping.signal.throwIfAborted();
@@ -126,7 +128,7 @@ export async function startServer<App extends AnyElysia>(
     if (stopping.signal.aborted) return app;
     await startApplicationJobs(app);
     if (stopping.signal.aborted) return app;
-    app.listen({ hostname: config.host, port: config.port });
+    app.listen({ hostname: config.host, port: config.port, reusePort: false });
     console.log(`API listening at ${app.server?.url}`);
     return app;
   } catch (error) {

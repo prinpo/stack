@@ -2,6 +2,7 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 
+import { onAvailablePort } from "../src/ports";
 import { Elysia, serveApp, startServer } from "../src/server";
 import { createTestDirectory } from "./test-utils/directory";
 
@@ -164,13 +165,30 @@ test.each([true, false])(
   "serveApp starts the app on the default port with isProduction=%s",
   async (isProduction) => {
     const app = await application({ isProduction });
-    expect(app.listen).toHaveBeenCalledExactlyOnceWith(3000);
+    expect(app.listen).toHaveBeenCalledExactlyOnceWith({ port: 3000, reusePort: false });
   },
 );
 
 test.each([4321, 0])("serveApp starts the app on the configured port %s", async (port) => {
   const app = await application({ port });
-  expect(app.listen).toHaveBeenCalledExactlyOnceWith(port);
+  expect(app.listen).toHaveBeenCalledExactlyOnceWith({ port, reusePort: false });
+});
+
+test("serveApp propagates a production port conflict after one bind attempt", async () => {
+  const assets = await createTestDirectory("busy");
+  directories.push(assets);
+  await writeFile(join(assets, "index.html"), "<h1>Stack</h1>");
+  const app = new Elysia();
+  const busy = Object.assign(new Error("busy"), { code: "EADDRINUSE" });
+  const listen = vi
+    .spyOn(app, "listen")
+    .mockReturnValue(app)
+    .mockImplementationOnce(() => {
+      throw busy;
+    });
+  expect(() => serveApp(app, { isProduction: true, assets, port: 6000 })).toThrow(busy);
+  expect(listen).toHaveBeenCalledExactlyOnceWith({ port: 6000, reusePort: false });
+  await app.modules;
 });
 
 test("serveApp keeps API routes available without serving browser assets in development", async () => {
@@ -196,8 +214,34 @@ test("serveApp starts without a browser build in development", async () => {
   serveApp(app, { isProduction: false, assets });
   await app.modules;
 
-  expect(app.listen).toHaveBeenCalledExactlyOnceWith(3000);
+  expect(app.listen).toHaveBeenCalledExactlyOnceWith({ port: 3000, reusePort: false });
   const response = await app.handle(new Request("http://localhost/api/health"));
   expect(response.status).toBe(200);
   expect(await response.json()).toEqual({ ok: true });
+});
+
+test("port selection tries consecutive ports and reports the final choice once", () => {
+  const bind = vi.fn((port: number) => {
+    if (port < 6002) throw Object.assign(new Error("busy"), { code: "EADDRINUSE" });
+    return port;
+  });
+  expect(onAvailablePort(6000, bind)).toBe(6002);
+  expect(bind.mock.calls).toEqual([[6000], [6001], [6002]]);
+  expect(console.log).toHaveBeenCalledExactlyOnceWith(
+    "Port 6000 is in use. Using port 6002 instead.",
+  );
+});
+
+test.each([
+  [65535, "EADDRINUSE"],
+  [0, "EADDRINUSE"],
+  [6000, "EACCES"],
+] as const)("port selection stops at %i on %s", (port, code) => {
+  const error = Object.assign(new Error(code), { code });
+  const bind = vi.fn(() => {
+    throw error;
+  });
+  expect(() => onAvailablePort(port, bind)).toThrow(error);
+  expect(bind).toHaveBeenCalledExactlyOnceWith(port);
+  expect(console.log).not.toHaveBeenCalled();
 });

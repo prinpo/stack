@@ -42,16 +42,18 @@ function inspectApplication(dir: string, path: string) {
 export interface DevelopmentPort {
   area: string;
   port: string;
+  strict: boolean;
 }
 
 function developmentPorts(dir: string, dev: string, report?: DoctorReport) {
   const ports: DevelopmentPort[] = [];
   if (!/\bstack dev\b/.test(dev)) return ports;
   if (report?.frontend?.enabled) {
-    const vite = textFile(join(dir, "vite.config.ts"));
+    const server = textFile(join(dir, "vite.config.ts")).match(/server\s*:\s*\{([^}]*)/)?.[1] ?? "";
     ports.push({
       area: "frontend",
-      port: vite.match(/server\s*:\s*\{[^}]*?\bport\s*:\s*(\d+)/)?.[1] ?? "5173",
+      port: server.match(/\bport\s*:\s*(\d+)/)?.[1] ?? "5173",
+      strict: /\bstrictPort\s*:\s*true\b/.test(server),
     });
   }
   if (report?.backend?.enabled) {
@@ -60,6 +62,7 @@ function developmentPorts(dir: string, dev: string, report?: DoctorReport) {
       .join("\n");
     ports.push({
       area: "backend",
+      strict: false,
       port:
         dev.match(/\bPORT=(\d+)/)?.[1] ??
         [...env.matchAll(/^PORT=(\d+)\s*$/gm)].at(-1)?.[1] ??
@@ -177,7 +180,8 @@ export function inspectWorkspace() {
     else {
       const listeners = developmentPorts(dir, dev, report);
       ports.set(path, listeners);
-      for (const { area, port } of listeners) claim("port " + port, name, name + " " + area);
+      for (const { area, port, strict } of listeners)
+        if (strict) claim("port " + port, name, name + " " + area);
     }
     applications.push({ name, path, portless, dependencyIssues, report });
   }

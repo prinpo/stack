@@ -31,14 +31,30 @@ function connection(graph: SerializedEnvGraph) {
   };
 }
 
+// Connection preflight and full initialization must agree on injected production mode.
+function serverEnvironment(overrides?: NodeJS.ProcessEnv) {
+  const injected = overrides ? undefined : injectedEnvironment();
+  const values = overrides ?? originalEnvironment(injected);
+  const runtimeValues = injected
+    ? {
+        ...values,
+        NODE_ENV: values.NODE_ENV ?? String(injected.config.NODE_ENV?.value ?? "development"),
+      }
+    : values;
+  const profile =
+    runtimeValues.APP_ENV ?? injected?.config.APP_ENV?.value ?? runtimeValues.NODE_ENV;
+  return { injected, values, runtimeValues, profile };
+}
+
 /** Resolve only connection settings, never unrelated backend credentials. */
 export async function readServerConnection(
-  options: { server?: string; root?: string; profile?: string } = {},
+  options: { server?: string; root?: string; profile?: string; values?: NodeJS.ProcessEnv } = {},
 ) {
+  const { runtimeValues, profile } = serverEnvironment(options.values);
   const graph = await graphAt(
     serverEnvPaths(options),
-    originalEnvironment(),
-    options.profile,
+    runtimeValues,
+    options.profile ?? profile,
     options.root,
   );
   await graph.resolveEnvValues(connectionKeys);
@@ -132,16 +148,7 @@ export function readClientEnv(options: { client?: string; root?: string; profile
 
 /** Initialize server ENV once; production also captures client values for HTML. */
 async function initializeServerEnv(options: ServerEnvOptions) {
-  const injected = injectedEnvironment();
-  const values = originalEnvironment(injected);
-  const runtimeValues = injected
-    ? {
-        ...values,
-        NODE_ENV: values.NODE_ENV ?? String(injected.config.NODE_ENV?.value ?? "development"),
-      }
-    : values;
-  const profile =
-    runtimeValues.APP_ENV ?? injected?.config.APP_ENV?.value ?? runtimeValues.NODE_ENV;
+  const { injected, values, runtimeValues, profile } = serverEnvironment();
   const graph = await graphAt(serverEnvPaths(options), runtimeValues, profile);
   // Native varlock run already resolved providers. Reuse its application values;
   // resolve Stack's connection settings separately with their owned validation.

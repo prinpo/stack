@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 
 import { escapeRegExp, apiPrefix as normalizeApiPrefix } from "./api-prefix";
+import { onAvailablePort } from "./ports";
 import { createSpaHandler } from "./spa";
 import { assertStartupAllowed } from "./startup-guard";
 
@@ -72,6 +73,9 @@ export function serveApp(
     app.use(serveAppPlugin(serveAppPluginOptions));
   }
 
-  app.listen(port);
+  const listen = (candidate: number) => app.listen({ port: candidate, reusePort: false });
+  if (isProduction) listen(port);
+  else onAvailablePort(port, listen);
+  if (app.server?.port) process.env.PORT = String(app.server.port);
   console.log(`API listening at ${app.server?.url}`);
 }

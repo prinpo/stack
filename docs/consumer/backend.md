@@ -81,7 +81,9 @@ await startServer(() => import("./app"));
 - Runs managed database migrations in production before application import.
 - Imports the application and, in production with a client enabled, attaches built SPA serving and public runtime environment injection.
 - Awaits registered Elysia modules, validates auth integrations, and starts registered jobs runtimes with datastore readiness before listening.
-- Listens using environment-derived `HOST` and `PORT`.
+- Listens on the configured `HOST` with port sharing disabled. Production requires the configured `PORT` and fails on a conflict before managed migrations or application imports. Development and local preview try successive ports through 65535 on address conflicts.
+
+Stack selects the port before loading your application. Read `ENV.PORT` as a number or `process.env.PORT` as a string. The startup log and `app.server.url` show the listening address.
 
 This order lets database/auth modules use validated environment accessors at module scope. Preserve the deferred import instead of statically importing `app` into the listening entry.
 
@@ -157,8 +159,9 @@ Prefer `startServer` with the standard CLI for the integrated lifecycle. Other e
 
 | Helper                                                                             | Contract                                                                                                                                                                                     |
 | ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `serveApp(app, { isProduction, port?, assets?, apiPrefix?, transformIndexHtml? })` | Attaches built SPA serving only when `isProduction` is true, then calls `app.listen(port)` with default port 3000. It returns no app or server.                                              |
+| `serveApp(app, { isProduction, port?, assets?, apiPrefix?, transformIndexHtml? })` | Uses the given port (default 3000). Production serves the built SPA and fails on a busy port. Development skips busy ports. Updates `process.env.PORT` after binding.                        |
 | `startFrontend()`                                                                  | Starts Stack's built frontend-only Bun server from `dist/client`, resolves startup public configuration, and returns the Bun server. The CLI selects this for frontend-only production apps. |
+| `listenLoopback({ port, fetch, maxRequestBodySize? })`                             | Starts a local Bun HTTP server on `127.0.0.1`, skipping busy ports. Use `0` for OS assignment. Returns the server and leaves application `HOST` and `PORT` untouched.                        |
 | `ServeAppOptions`                                                                  | Public type for `assets`, `apiPrefix`, and `transformIndexHtml`. The `serveApp` call additionally requires `isProduction` and accepts `port`.                                                |
 
 `serveApp` is intentionally lower-level: the caller owns environment loading, migrations, auth validation, runtime configuration injection, and shutdown. `startFrontend` performs its own production startup configuration and managed database migration when enabled; it serves GET/HEAD, public files, and SPA navigation while preserving API and missing-asset 404s. See [production lifecycle](production.md) for build artifacts and deployment requirements.

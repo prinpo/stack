@@ -1,44 +1,41 @@
-import { Job, Queue, createBunRedisClient } from "bullmq";
-import { RedisClient } from "bun";
-import { z } from "zod";
+import { Job, Queue, createBunRedisClient } from "@prinpo/stack/jobs";
 
-import type { QueueDefinitions } from "../../jobs/types";
-import type { Registry, redisTarget } from "./registry";
+import type { Action } from "./validation";
 
-import { validateInput } from "../../jobs/validation";
-import { inspect, selection } from "./inspect";
-import { available, operations } from "./operations";
+import { submissionOptions } from "../../../jobs/definitions";
+import { validateInput } from "../../../jobs/validation";
+import { available } from "../operations";
 import { holdScore, holdUntil } from "./queries";
+import { type DashboardStore, connect, readRedis } from "./store";
 
-const schema = z.strictObject({
-  queue: z.int().nonnegative(),
-  id: z.string().min(1).max(512),
-  name: z.string(),
-  created: z.int(),
-  state: z.string(),
-  held: z.boolean(),
-  operation: z.enum(operations),
-  input: z.string().optional(),
-  version: z.string().optional(),
-  minutes: z.int().min(1).max(525600).optional(),
-});
-
-// BullMQ has no conditional updateData or per-job pause. Verify membership
-// and identity in the same Redis script as the change. Never touch active jobs.
-const update = `
+// Verify just the selected job without fetching payloads, logs or other queues.
+// Native BullMQ operations check their own source state again when they run.
+const verify = `
 local key, source, delayed, events = unpack(KEYS)
-local id, name, created, state, operation, version, input, now = unpack(ARGV)
+local id, name, created, state, operation, version, held = unpack(ARGV)
 if redis.call("HGET", key, "name") ~= name or redis.call("HGET", key, "timestamp") ~= created then return 0 end
-local list = state == "wait" or state == "paused"
+local list = state == "wait" or state == "paused" or state == "active"
 if list then
   if not redis.call("LPOS", source, id, "MAXLEN", 10000) then return 0 end
 elseif not redis.call("ZSCORE", source, id) then return 0 end
+local onHold = state == "delayed" and tonumber(redis.call("ZSCORE", delayed, id)) == ${holdScore}
+if onHold ~= (held == "true") then return 0 end
+if operation == "edit" or operation == "clone" then
+  local size = redis.call("HSTRLEN", key, "data")
+  if size == 0 or size > 65536 or redis.sha1hex(redis.call("HGET", key, "data")) ~= version then return 0 end
+end
+`;
+
+// BullMQ has no conditional updateData or per-job pause. Check and write atomically.
+const update =
+  verify +
+  `
+local input, now = ARGV[8], ARGV[9]
 if operation == "edit" then
-  if redis.call("HSTRLEN", key, "data") > 65536 or redis.sha1hex(redis.call("HGET", key, "data") or "") ~= version then return 0 end
   redis.call("HSET", key, "data", input)
   return 1
 end
-if operation ~= "pause" or tonumber(redis.call("ZSCORE", delayed, id)) == ${holdScore} then return 0 end
+if operation ~= "pause" or onHold then return 0 end
 local remove = list and "LREM" or "ZREM"
 if not redis.acl_check_cmd("HSET", key, "delay", "0") or
    not redis.acl_check_cmd("XADD", events, "*", "event", "delayed") or
@@ -52,36 +49,38 @@ redis.call("XADD", events, "*", "event", "delayed", "jobId", id, "delay", "${hol
 return 1
 `;
 
-export async function changeJob(
-  target: ReturnType<typeof redisTarget>,
-  registry: Registry,
-  queues: QueueDefinitions,
-  prefix: string,
-  payloads: boolean,
-  body: unknown,
-) {
-  const parsed = schema.safeParse(body);
-  if (!parsed.success) return 400;
-  const { queue, id, name, created, state, held, operation, input, version, minutes } = parsed.data;
-  const query = selection(new URLSearchParams({ queue: String(queue), id }), registry);
-  if (!query) return 400;
+export async function changeJob(store: DashboardStore, payloads: boolean, body: Action) {
+  const { queue, id, name, created, state, held, operation, input, version, minutes } = body;
+  const { queues, prefix, registry, target } = store;
+  if (!registry[queue]) return 400;
   const definition = queues[registry[queue].alias];
   if (!Object.hasOwn(definition.jobs, name)) return 403;
   const writingInput = operation === "edit" || operation === "clone";
   if (writingInput && !payloads) return 403;
-  const { job } = await inspect(target, registry, prefix, writingInput, query);
-  if (
-    !job ||
-    job.name !== name ||
-    job.created !== created ||
-    job.state !== state ||
-    job.held !== held ||
-    !available(job, payloads).includes(operation)
-  )
-    return 409;
+  if (!available(body, payloads && !!version).includes(operation)) return 409;
+  const base = prefix + ":" + definition.name + ":";
+  const args = [
+    "4",
+    base + id,
+    base + state,
+    base + "delayed",
+    base + "events",
+    id,
+    name,
+    String(created),
+    state,
+    operation,
+    version ?? "",
+    String(held),
+  ];
+  if (operation !== "pause") {
+    const matches = await readRedis(store, (client) =>
+      client.send("EVAL_RO", [verify + "return 1", ...args]),
+    );
+    if (matches !== 1) return 409;
+  }
   let data: unknown;
   if (writingInput) {
-    if (version !== job.payload?.inputVersion) return 409;
     if (input === undefined) return 400;
     try {
       data = JSON.parse(input);
@@ -91,28 +90,13 @@ export async function changeJob(
       return 422;
     }
   }
-  const raw = new RedisClient(target.url, {
-    tls: target.tls,
-    autoReconnect: false,
-    maxRetries: 0,
-    connectionTimeout: 2500,
-  });
+  // The lazy BullMQ adapter must own the first connection attempt.
+  const raw = connect(target);
   try {
     if (operation === "edit" || operation === "pause") {
-      const base = prefix + ":" + definition.name + ":";
       const changed = await raw.send("EVAL", [
         update,
-        "4",
-        base + id,
-        base + state,
-        base + "delayed",
-        base + "events",
-        id,
-        name,
-        String(created),
-        state,
-        operation,
-        version ?? "",
+        ...args,
         JSON.stringify(data) ?? "",
         String(Date.now()),
       ]);
@@ -126,10 +110,8 @@ export async function changeJob(
     try {
       await native.waitUntilReady();
       if (operation === "clone") {
-        const { attempts, backoff, priority, delay, removeOnComplete, removeOnFail, lifo } = {
-          ...definition.options?.defaultJobOptions,
-          ...definition.jobs[name].defaults,
-        };
+        const { attempts, backoff, priority, delay, removeOnComplete, removeOnFail, lifo } =
+          submissionOptions(definition, definition.jobs[name]);
         const clone = await native.add(name, data, {
           jobId: Bun.randomUUIDv7(),
           attempts,

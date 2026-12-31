@@ -1,13 +1,12 @@
-import type { JobsOptions, RedisOptions } from "bullmq";
+import type { CreateJobsOptions, JobsOptions, QueueDefinitions } from "@prinpo/stack/jobs";
 
+import { loadServerEnv } from "@prinpo/stack/env/server";
 import { existsSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import type { CreateJobsOptions, QueueDefinitions } from "../../jobs/types";
-
-import { loadServerEnv } from "../../env/server";
-import { environment } from "../options";
+import { submissionOptions } from "../../../jobs/definitions";
+import { environment } from "../../options";
 
 export async function loadRegistry(path: string, profile: string, mode: string) {
   const file = resolve(path);
@@ -85,53 +84,10 @@ export function describeQueues(queues: QueueDefinitions) {
         name,
         vendor: job.input["~standard"].vendor,
         phases: job.phases ?? ["processing"],
-        defaults: policy({ ...queue.options?.defaultJobOptions, ...job.defaults }),
+        defaults: policy(submissionOptions(queue, job)),
       })),
     };
   });
 }
 
 export type Registry = ReturnType<typeof describeQueues>;
-
-export function redisTarget(connection: RedisOptions, remote: boolean, override?: string) {
-  if (override === "") throw new Error("STACK_JOBS_DASHBOARD_REDIS_URL must not be empty.");
-  if (override && !remote) throw new Error("STACK_JOBS_DASHBOARD_REDIS_URL requires --remote.");
-  const options = override ? { url: override } : connection;
-  if (!options || options.connect || options.redisOptions || options.nodes || options.keyPrefix)
-    throw new Error(
-      "Use plain Redis URL or host/port options, or set STACK_JOBS_DASHBOARD_REDIS_URL with --remote.",
-    );
-  let url: URL;
-  try {
-    const host = options.host ?? "127.0.0.1";
-    const hostname = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
-    url = new URL(options.url ?? `redis://${hostname}:${options.port ?? 6379}`);
-    if (options.username !== undefined) url.username = options.username;
-    if (options.password !== undefined) url.password = options.password;
-    if (options.db !== undefined) url.pathname = String(options.db);
-    if (options.tls) url.protocol = "rediss:";
-    if (!["redis:", "rediss:", "redis+unix:"].includes(url.protocol) || url.search || url.hash)
-      throw new Error();
-    if (url.protocol === "redis+unix:" && (url.host || !url.pathname.startsWith("/")))
-      throw new Error();
-    if (url.protocol !== "redis+unix:" && (!url.hostname || !/^\/?\d*$/.test(url.pathname)))
-      throw new Error();
-  } catch {
-    throw new Error("Invalid dashboard Redis connection. Check the URL, port and database number.");
-  }
-  const socket = url.protocol === "redis+unix:";
-  const local = socket || ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
-  if (!local && !remote)
-    throw new Error("Non-local Redis requires --remote and TLS or a loopback tunnel.");
-  if (!local && (url.protocol !== "rediss:" || options.tls?.rejectUnauthorized === false))
-    throw new Error("Use rediss:// with certificate verification or a secure loopback tunnel.");
-  const database = socket ? 0 : Number(url.pathname.slice(1));
-  const mask = url.username || url.password ? "••••:••••@" : "";
-  return {
-    redisUri: socket ? "redis+unix:///••••" : `${url.protocol}//${mask}${url.host}/${database}`,
-    url: url.href,
-    tls: options.tls,
-    database,
-    transport: socket ? "Unix socket" : url.protocol === "rediss:" ? "TLS" : "Loopback",
-  };
-}

@@ -15,6 +15,7 @@ import { assertStartupAllowed } from "../startup-guard";
 import { duration } from "../timeouts";
 import { type CancelWait, awaitCompletion } from "./completion";
 import { JobsTimeoutError, beforeDeadline } from "./deadline";
+import { submissionOptions } from "./definitions";
 import { configuredJobsShutdownTimeout, jobsCleanupTimeoutMs } from "./lifecycle";
 import { openQueue, processDefinedJob } from "./processor";
 import { type Dispatcher, registerRuntime, unregisterRuntime } from "./registry";
@@ -161,14 +162,9 @@ function createRuntime<Q extends QueueDefinitions>(
           return { ...snapshot, state: "completed", result: JSON.parse(row.returnvalue) };
         return { ...snapshot, state: "failed", reason: row.failedReason };
       };
-      const submissionOptions = (jobOptions?: import("bullmq").JobsOptions) => ({
-        ...definition.options?.defaultJobOptions,
-        ...contract.defaults,
-        ...jobOptions,
-      });
       add[name] = async (input: unknown, jobOptions?: import("bullmq").JobsOptions) => {
         const queue = readyQueue(alias);
-        const opts = submissionOptions(jobOptions);
+        const opts = submissionOptions(definition, contract, jobOptions);
         const deadline = Date.now() + enqueueTimeout;
         const wire = serializeInput(input);
         const parsed = await beforeDeadline(
@@ -205,7 +201,7 @@ function createRuntime<Q extends QueueDefinitions>(
       run[name] = async (input: unknown, wait: RunOptions) => {
         duration(wait?.timeoutMs, "timeoutMs");
         wait.signal?.throwIfAborted();
-        const jobOptions = submissionOptions(wait.job);
+        const jobOptions = submissionOptions(definition, contract, wait.job);
         if (jobOptions.jobId !== undefined || jobOptions.deduplication !== undefined)
           throw new TypeError("run requires a fresh job; use add with custom IDs or deduplication");
         const queue = readyQueue(alias);
