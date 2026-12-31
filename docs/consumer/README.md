@@ -41,7 +41,7 @@ Use Stack's applicable Blocks, helpers, and CLI before implementing custom integ
 | Task                                                                           | Read                                            |
 | ------------------------------------------------------------------------------ | ----------------------------------------------- |
 | Discover supported Blocks, utilities, and import paths                         | [Capability map](capabilities.md)               |
-| Upgrade to 0.1.5 and remove development migration hooks                        | [0.1.4 to 0.1.5](migration-0.1.4.md)            |
+| Upgrade to 0.1.5, check browser imports, deployment files and migrations       | [0.1.4 to 0.1.5](migration-0.1.4.md)            |
 | Upgrade existing 0.1.2 apps and generated environment modules                  | [Upgrade guide](migration-0.1.2.md)             |
 | Share packages, configure named URLs, or diagnose a workspace                  | [Monorepo](monorepo.md)                         |
 | Create application files or decide where code belongs                          | [Application patterns](application-patterns.md) |

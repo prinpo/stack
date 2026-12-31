@@ -21,7 +21,9 @@ From this directory, use `bun run stack dev` to run the frontend, HTTP server, a
 
 Vite updates browser-used Stack modules through HMR or a page reload. The client script uses `--configLoader runner` so changes to Stack's Vite preset and its helpers also restart Vite through native config dependency tracking. Stack watches `src/server/` and shared source imported by the HTTP server or worker. It drains both processes before restarting them. Vite handles edits to browser-only files. Restart the session after editing source-linked Stack worker code outside the application. Reload the page manually when you want to fetch updated backend responses. Unused blocks do not need to trigger updates.
 
-The notebook POST endpoint demonstrates optional Zod validation in `src/server/validation/notebooks.ts`: `createInsertSchema` comes from `@prinpo/stack/database/zod`, derives the table shape, trims/bounds the name, and picks only the caller-owned name field. Other endpoints retain native Elysia TypeBox schemas. Database clients are not imported by the validation module.
+The notebook POST endpoint demonstrates optional Zod validation in `src/server/validation/notebooks.ts`: `createInsertSchema` comes from `@prinpo/stack/database/zod`, derives the table shape, trims/bounds the name, and picks only the caller-owned name field. The notes endpoint uses Elysia TypeBox schemas. Both routes use `formBody` to return field paths and codes on HTTP 422. Submit a notebook name containing only spaces to see the translated error.
+
+On `/queries`, submit a message to run the same Zod schema in the browser, API and worker. The [form](../../docs/consumer/forms.md) shares `src/validation/messages.ts` with the server. It imports Zod from `@prinpo/stack/forms/zod` because [browser import protection](../../docs/consumer/frontend.md#browser-import-protection) rejects imports from the Jobs runtime.
 
 OpenAPI documentation is available directly from the backend at <http://localhost:3000/openapi>, with the JSON specification at <http://localhost:3000/openapi/json>. The root application registers `openapi()` from `@prinpo/stack/openapi` without a custom path because of an upstream specification URL issue. These routes are outside the Vite development proxy's `/api` prefix.
 
@@ -58,9 +60,13 @@ fullstack/
     ├── main.tsx
     ├── routeTree.gen.ts
     ├── style.css
+    ├── validation/messages.ts   # Browser, API and worker input schemas
     └── server/
         ├── app.ts              # Compose plugins and route apps
         ├── index.ts            # Startup and shutdown
+        ├── email.ts            # Local SMTP and export notifications
+        ├── worker.ts           # Jobs worker entry
+        ├── jobs/               # Queue registry, context and handlers
         ├── database/           # Client, tables, and relations
         ├── plugins/            # setupPlugin composes shared integrations
         ├── routes/             # Elysia route apps by concern

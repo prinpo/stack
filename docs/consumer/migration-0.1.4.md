@@ -1,11 +1,11 @@
 ---
 title: Upgrade from Stack 0.1.4 to 0.1.5
-description: Review development migrations and check which runtime files your production build needs.
+description: Review development migrations, move browser-shared code out of server modules and check deployment files.
 type: workflow
-topics: [migration, database, development, drizzle, production]
+topics: [migration, database, development, drizzle, frontend, production]
 related:
   title: References
-  links: [database.md, development.md, cli.md, production.md]
+  links: [database.md, development.md, frontend.md, cli.md, production.md]
 ---
 
 # Upgrade from Stack 0.1.4 to 0.1.5
