@@ -72,13 +72,18 @@ Use the actual command exit status when deciding whether a step succeeded. Stack
 
 ```sh
 bunx --no-install stack doctor --json
+bunx --no-install stack doctor --workspace
 bunx --no-install stack doctor --workspace --json
 bunx --no-install stack doctor --auth-config src/server/auth/options.ts --auth-schema src/server/database/auth.generated.ts --json
 ```
 
 Doctor imports and validates the optional `stack.config.ts` and inspects the other conventional files structurally. It resolves no credentials, starts no services, and runs no lifecycle scripts. Its JSON includes `config` with the Stack configuration source, registered scripts and `jobsDashboard` when configured. Human-readable output shows effective actions and payload visibility for each enabled command. Inspect `enabled`, `ready`, and `reason` where present in `frontend`, `backend`, `worker`, `database`, `auth`, `i18n`, `compose`, and `previewCompose`. `env.client` and `env.server` report directory presence. Compose and database findings distinguish configuration overrides from missing files.
 
-From a workspace root or member, `stack doctor --workspace` checks Stack apps in separate processes. With an isolated linker, run the command from a member that installs Stack. The JSON report separates two dependency checks.
+From a workspace root or member, `stack doctor --workspace` checks Stack apps in separate processes. With an isolated linker, run the command from a member that installs Stack. The report shows each app's path, capabilities and Portless name or inferred development ports. Shared packages list the apps that depend on them, including through other packages. Other workspace members count toward the summary but do not get an app check.
+
+A `✓` marks a passing check, `○` an absent item and `!` a finding. Repeated version conflicts appear once with the affected members and starters. A blocked `stack init` variant can fail the workspace check even when every existing app passes. Run `stack doctor` in an app's directory for its full structural report.
+
+The JSON report separates two dependency checks.
 
 - `applications[].dependencyIssues` checks each app's declared Stack, Vite+, Vite, TypeScript, Router, React, React DOM and type packages against the release's tested versions. Stack resolves default catalog references and applies root overrides. It skips version comparisons for local `file:` and `workspace:` links.
 - `starterIssues.frontend`, `starterIssues.backend` and `starterIssues.fullstack` list the Bun, default catalog and override conflicts that would block each `stack init` variant. These checks run even in an empty workspace. They cover dependency policy only. The destination, package name and install are checked during initialization.

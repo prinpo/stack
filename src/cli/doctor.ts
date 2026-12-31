@@ -1,7 +1,8 @@
 import { defineCommand, showUsage } from "citty";
 
 import { readStackConfig } from "../config/load";
-import { color, intro } from "./output";
+import { doctorProblems, noApplication } from "./doctor-report";
+import { color, intro, doctorSection as section } from "./output";
 import { dashboardSettings, inspectProject } from "./project";
 import { inspectLifecycleScripts } from "./scripts";
 import { workspaceDoctor } from "./workspace-doctor";
@@ -30,10 +31,9 @@ const command = defineCommand({
     );
     const scripts = inspectLifecycleScripts(stack.config);
     const jobsDashboard = stack.config.jobsDashboard;
-    if (args.json)
-      console.log(
-        JSON.stringify({ ...project, config: { source: stack.source, scripts, jobsDashboard } }),
-      );
+    const report = { ...project, config: { source: stack.source, scripts, jobsDashboard } };
+    const problems = doctorProblems(report);
+    if (args.json) console.log(JSON.stringify(report));
     else {
       intro("doctor");
       section("Stack configuration", [
@@ -122,35 +122,10 @@ const command = defineCommand({
             : project.i18n.reason,
         },
       ]);
-      if (!project.frontend.enabled && !project.backend.enabled && !project.worker.enabled)
-        console.log(
-          color.red(
-            "No application detected. Add src/index.html, src/server/index.ts, or src/server/worker.ts.",
-          ),
-        );
+      if (problems.includes(noApplication)) console.log(color.red(noApplication));
     }
-    if (
-      (!project.frontend.enabled && !project.backend.enabled && !project.worker.enabled) ||
-      !project.frontend.ready ||
-      scripts.some((script) => !script.ready) ||
-      !project.database.ready ||
-      !project.auth.ready ||
-      !project.i18n.ready
-    )
-      process.exitCode = 1;
+    if (problems.length) process.exitCode = 1;
   },
 });
-
-function section(
-  title: string,
-  rows: { label: string; present: boolean; detail: string; error?: boolean }[],
-) {
-  console.log(`\n${color.bold(title)}`);
-  for (const row of rows) {
-    const mark = row.error ? color.red("!") : row.present ? color.green("✓") : color.dim("○");
-    console.log(`  ${mark} ${row.label}`);
-    console.log(color.dim(`    ${row.detail}`));
-  }
-}
 
 export default command;
