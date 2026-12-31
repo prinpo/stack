@@ -1,18 +1,22 @@
 ---
 title: Upgrade from Stack 0.1.4 to 0.1.5
-description: Remove redundant development migration scripts or keep manual control of a development database.
+description: Review development migrations and check which runtime files your production build needs.
 type: workflow
-topics: [migration, database, development, drizzle]
+topics: [migration, database, development, drizzle, production]
 related:
   title: References
-  links: [database.md, development.md, cli.md]
+  links: [database.md, development.md, cli.md, production.md]
 ---
 
 # Upgrade from Stack 0.1.4 to 0.1.5
 
 **Check your development database before the first `stack dev`.** With a root `drizzle.config.ts` and existing migrations, Stack now applies pending SQL on the `development` profile. This includes local migration files you have yet to commit. Check the target database and review the SQL, especially if you share data or switch branches.
 
-Update `@prinpo/stack` to `0.1.5` in the app's dependencies or workspace catalog and run `bun install`. Apps without a managed database need no configuration changes.
+Update `@prinpo/stack` to `0.1.5` in the app's dependencies or workspace catalog and run `bun install`.
+
+## Check runtime files
+
+Server builds now copy only the local files Bun loads from HTTP and worker entries. If your app reads templates, files or modules by path, [package those files explicitly](production.md#build-contract). Standalone builds also drop the root `src` symlink. Update paths relative to the working directory to use `dist/server/src` for packaged modules and `dist/client` for public assets. Test the standalone directory outside your checkout.
 
 ## Remove the migration hook
 

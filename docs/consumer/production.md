@@ -30,7 +30,11 @@ Stack removes the previous manifest and its owned client, server, and database o
 | `dist/server/`       | Packaged application modules under `src/`, plus `index.js` when an HTTP backend exists                     |
 | `dist/database/`     | Built database config and complete migration folders when enabled                                          |
 
-Keep application runtime dependencies installed: server builds externalize packages. Ship the manifest, enabled artifacts, required environment schemas/files, and any application-owned runtime assets. Public files are separate from server output. Ship the complete `dist/server/` tree. The backend launcher imports `dist/server/src/server/index.ts`, and the worker command runs `dist/server/src/server/worker.ts`. Bun resolves deferred imports and relative processor URLs from that tree. Keep runtime path aliases and `baseUrl` targets inside the application. Successful build does not prove production credentials or connections are valid.
+Stack packages the local files Bun loads from the HTTP and worker entries, including literal dynamic imports and imported assets. It preserves their relative paths so deferred imports and processor URLs still work. The backend launcher imports `dist/server/src/server/index.ts`, and the worker command runs `dist/server/src/server/worker.ts`. Keep runtime path aliases and `baseUrl` targets inside the application.
+
+Files read only through filesystem calls, computed paths or `new URL()` can fall outside Bun's import graph. Import those assets explicitly or copy them to the expected location under `dist/server/` in a [build post script](cli.md#configure-lifecycle-ownership) before standalone packaging. Read built public assets from `dist/client/`. The standalone root has no `src/` shortcut.
+
+For manual deployment, install runtime dependencies and ship the manifest, enabled artifacts including the complete `dist/server/` tree, required environment schemas and any application-owned runtime assets. Successful build does not prove production credentials or connections are valid.
 
 When root `drizzle.config.ts` enables the managed database, build requires existing migrations and packages complete native folders, including snapshots. With `database: "external"`, the application owns those operations. See [database](database.md) and [CLI migration commands](cli.md).
 
@@ -41,6 +45,8 @@ Run `bun run build --standalone` with a `"build": "stack build"` script, or run 
 Copy the entire `dist/standalone/` directory, preserving relative symlinks, to a host with Bun and a matching operating system and architecture. From that directory run `bun run start` for HTTP or `bun run worker` for the worker. No workspace checkout or install step is needed. A container can use `COPY --from=build /repo/apps/shop/dist/standalone/ /app/` with `WORKDIR /app`.
 
 The directory contains the manifest, applicable build outputs, installed production dependencies, workspace package code, and conventional client/server `.env.schema` files. Stack skips dotenv value files. Supply deployment values separately. Keep secrets out of schemas, source, public assets and package scripts. Ship additional provider files, custom schema locations or startup tools outside the packaged trees separately. The next build clears the old standalone directory.
+
+Stack omits its own build and development tools and includes Drizzle Kit when it packages managed migrations. Application dependencies are preserved even when loaded indirectly. Put packages used only to build browser assets in `devDependencies` to keep them out of the runtime unless another production dependency needs them.
 
 For local packages, include assets under `src`, `lib`, `dist`, `assets` or `public`, or list their top-level directory in the package's `files`. Stack also follows the top-level directories named by `exports`, `main` and `module`. It skips source symlinks and reconstructs dependency links inside the artifact. Verify startup outside the repository to catch undeclared dependencies or missing runtime files.
 

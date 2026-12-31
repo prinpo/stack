@@ -1,21 +1,40 @@
 import { createPathsMatcher, getTsconfig } from "get-tsconfig";
-import { copyFile, cp, mkdir, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 
 import { isFile, outputs, workerEntry } from "./project";
 
 /** Resolve local imports from the two runtime entries using Bun's own resolver. */
-export async function runtimeInputs(backend: boolean, worker: boolean) {
+export async function runtimeInputs(
+  backend: boolean,
+  worker: boolean,
+  mode: "development" | "production",
+) {
   const entrypoints = [
     ...(backend ? ["src/server/index.ts"] : []),
     ...(worker ? [workerEntry] : []),
   ];
+  const files = new Set<string>();
   const result = await Bun.build({
     entrypoints,
     target: "bun",
     packages: "external",
+    // Bun otherwise folds production-only imports out of the graph by default.
+    define: { "process.env.NODE_ENV": JSON.stringify(mode) },
     metafile: true,
     throw: false,
+    plugins: [
+      {
+        name: "stack-runtime-inputs",
+        setup(build) {
+          // We ship unbundled modules. A file removed by tree shaking can still
+          // be imported at runtime, even when absent from the final metafile.
+          build.onLoad({ filter: /.*/, namespace: "file" }, ({ path }) => {
+            files.add(path);
+          });
+        },
+      },
+    ],
   });
   if (!result.success)
     throw new Error(
@@ -26,26 +45,23 @@ export async function runtimeInputs(backend: boolean, worker: boolean) {
         })
         .join("\n"),
     );
-  return result.metafile?.inputs ?? {};
+  return { files, inputs: result.metafile?.inputs ?? {} };
 }
 
 /** Preserve module URLs for both Bun commands. */
 export async function buildRuntime(backend: boolean, worker: boolean) {
-  const inputs = await runtimeInputs(backend, worker);
-  await cp("src", `${outputs.server}/src`, { recursive: true });
-  // Preserve statically imported local modules or assets outside src as well.
+  const { files, inputs } = await runtimeInputs(backend, worker, "production");
   await Promise.all(
-    Object.keys(inputs).map(async (input) => {
-      const path = relative(process.cwd(), resolve(input));
-      if (isAbsolute(path) || path.startsWith("../")) {
+    Array.from(files, async (input) => {
+      const path = relative(process.cwd(), input);
+      if (isAbsolute(path) || path === ".." || path.startsWith("../")) {
         const importer = Object.keys(inputs).find((source) =>
-          inputs[source].imports.some((edge) => edge.path === input),
+          inputs[source].imports.some((edge) => edge.path === path),
         );
         throw new Error(
-          `Runtime import outside the application: ${input} (imported by ${importer ?? "runtime entry"}). Move it inside the application or use a workspace package.`,
+          `Runtime import outside the application: ${path} (imported by ${importer ?? "runtime entry"}). Move it inside the application or use a workspace package.`,
         );
       }
-      if (path.startsWith("src/")) return;
       const target = join(outputs.server, path);
       await mkdir(dirname(target), { recursive: true });
       await copyFile(input, target);

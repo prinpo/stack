@@ -12,6 +12,20 @@ import { basename, dirname, join, relative, resolve, sep } from "node:path";
 
 import { manifestAt } from "./workspace";
 
+// Only skip Stack's own development and build tools. An app or another
+// package can still require any of these independently at runtime.
+const stackTools = new Set([
+  "@babel/parser",
+  "@clack/prompts",
+  "@evlog/cli",
+  "@rollup/plugin-replace",
+  "@tanstack/router-generator",
+  "@tanstack/router-plugin",
+  "@vitejs/plugin-react",
+  "auth",
+  "gt",
+]);
+
 function installedPackage(from: string, name: string) {
   if (!/^(?:@[\w.-]+\/)?[\w-][\w.-]*$/.test(name))
     throw new Error(`Invalid dependency name: ${name}`);
@@ -72,15 +86,18 @@ function link(target: string, at: string) {
 }
 
 /** Recreate installed package identities and cycles with relative links, independent of Bun's linker. */
-export function packageStandalone(manifest: string) {
+export function packageStandalone(manifest: string, migrations: boolean) {
   const root = resolve("dist/standalone");
   const app = manifestAt(process.cwd());
+  const stack = installedPackage(process.cwd(), "@prinpo/stack");
   const copies = new Map<string, string>();
   const peers: Array<{ source: string; at: string }> = [];
   function install(from: string, destination: string) {
     const pkg = manifestAt(from);
     const required = { ...pkg.dependencies, ...pkg.optionalDependencies };
     for (const name of Object.keys({ ...pkg.peerDependencies, ...required })) {
+      if (from === stack && (stackTools.has(name) || (name === "drizzle-kit" && !migrations)))
+        continue;
       const source = installedPackage(from, name);
       if (!source) {
         if (pkg.dependencies?.[name] && !pkg.optionalDependencies?.[name])
@@ -108,7 +125,6 @@ export function packageStandalone(manifest: string) {
     const dir = join("dist", name);
     if (existsSync(dir)) copy(dir, join(root, dir));
   }
-  if (existsSync("dist/server/src")) link(join(root, "dist/server/src"), join(root, "src"));
   for (const side of ["client", "server"]) {
     const path = join("env", side, ".env.schema");
     if (existsSync(path)) copy(path, join(root, path));

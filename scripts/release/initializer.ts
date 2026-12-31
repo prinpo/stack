@@ -193,7 +193,8 @@ console.log(server.url.origin);
     await writeFile(join(member, "package.json"), JSON.stringify(memberPackage));
     await writeFile(
       join(member, "src/server/app.ts"),
-      await example("Use the shared package", "ts"),
+      (await example("Use the shared package", "ts")) +
+        '\nexport { ENV } from "../env-gen/server";\n',
     );
     await writeFile(
       join(member, "vite.config.ts"),
@@ -227,12 +228,14 @@ console.log(server.url.origin);
     );
     command(["bun", "install"], workspace, installEnv);
     command(["bun", "run", "stack", "env", "codegen"], member, installEnv);
-    const checkEnv = `
+    const loadEnv = `
       import { loadServerEnv } from "@prinpo/stack/env/server";
       await loadServerEnv({client:false});
-      const { ENV }=await import("./src/env-gen/server.ts");
+    `;
+    const assertEnv = `
       if(ENV.SERVICE_LABEL!=="shop" || ENV.APP_ORIGIN!=="https://shop.example") throw new Error("Broken server accessor");
     `;
+    const checkEnv = `${loadEnv}const { ENV }=await import("./src/env-gen/server.ts");${assertEnv}`;
     const runtimeEnv = { ...installEnv, APP_ORIGIN: "https://shop.example" };
     command(["bun", "--no-env-file", "-e", checkEnv], member, runtimeEnv);
     command(
@@ -261,8 +264,9 @@ console.log(server.url.origin);
         "--no-env-file",
         "-e",
         `
-      ${checkEnv}
-      const {app}=await import("./dist/server/src/server/app.ts");
+      ${loadEnv}
+      const {app, ENV}=await import("./dist/server/src/server/app.ts");
+      ${assertEnv}
       const res=await app.handle(new Request("http://localhost/api/health"));
       const health=await res.json();
       if(!health.ok || health.message!=="Hello from the workspace") throw new Error("Relocated health endpoint failed");

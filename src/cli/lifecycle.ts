@@ -168,7 +168,7 @@ export const build = lifecycleCommand(
     if (standalone) {
       heading("backend", "Packaging standalone runtime in dist/standalone");
       try {
-        packageStandalone(manifest);
+        packageStandalone(manifest, !!database);
       } catch (error) {
         await rm("dist/standalone", { recursive: true, force: true });
         throw error;
@@ -353,8 +353,10 @@ async function localSession(
         : 0;
     if (watching && managedWatch) {
       // If the graph is incomplete, watch all source and let Bun report startup errors.
-      const inputs = await runtimeInputs(app.backend, app.worker).catch(() => undefined);
-      const edges = inputs && Object.values(inputs).flatMap((input) => input.imports);
+      const runtime = await runtimeInputs(app.backend, app.worker, "development").catch(
+        () => undefined,
+      );
+      const edges = runtime && Object.values(runtime.inputs).flatMap((input) => input.imports);
       const direct = packages.filter(
         (pkg) =>
           !edges ||
@@ -368,7 +370,7 @@ async function localSession(
       runtimePackages = new Set(
         direct.flatMap((pkg) => [pkg, ...dependenciesOf(pkg, packages)]).map((pkg) => pkg.dir),
       );
-      imports = inputs && new Set(Object.keys(inputs).map((path) => resolve(path)));
+      imports = runtime?.files;
     }
     if (closing) return;
     launched = true;
