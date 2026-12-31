@@ -1,7 +1,9 @@
-import { RedisClient } from "bun";
+import type { RedisClient } from "bun";
 
-import type { Registry, redisTarget } from "./registry";
+import type { DashboardStore } from "./store";
+import type { Selection } from "./validation";
 
+import { pageSize, rangeMinutes } from "../pagination";
 import {
   type State,
   bucketCount,
@@ -11,82 +13,8 @@ import {
   states,
   summaryFields,
 } from "./queries";
-
-type Target = ReturnType<typeof redisTarget>;
-type Worker = {
-  id: string;
-  name: string;
-  age: number;
-  idle: number;
-  identity?: {
-    id: string;
-    started: number;
-    host: string;
-    pid: number;
-    service: string;
-    concurrency: number;
-  };
-};
-
-function identity(name: string) {
-  const match =
-    /:stack:([a-f0-9-]{36}):(\d{13}):([\w.-]{0,100}):(\d{1,10}):([\w.-]{0,100}):(\d{1,10})$/.exec(
-      name,
-    );
-  if (!match) return { name: name.slice(0, 128) };
-  const [, id, started, host, pid, service, concurrency] = match;
-  return {
-    name: name.slice(0, match.index).slice(0, 128),
-    identity: {
-      id,
-      started: Number(started),
-      host,
-      pid: Number(pid),
-      service,
-      concurrency: Number(concurrency),
-    },
-  };
-}
-const rangeMinutes = { "15m": 15, "1h": 60, "24h": 1440 };
-export type Selection = {
-  queue: number;
-  state?: State;
-  page: number;
-  id?: string;
-  range?: keyof typeof rangeMinutes;
-  start?: number;
-  holds?: boolean;
-};
-
-export function selection(params: URLSearchParams, queues: Registry): Selection | undefined {
-  const queue = Number(params.get("queue"));
-  const state = params.get("state") as State | null;
-  const page = Number(params.get("page"));
-  const id = params.get("id");
-  const start = params.has("start") ? Number(params.get("start")) : undefined;
-  const holds = params.has("holds");
-  const range = params.get("range") ?? "1h";
-  if (
-    (holds && state !== "delayed") ||
-    (start !== undefined &&
-      ((state !== "completed" && state !== "failed") ||
-        !Number.isSafeInteger(start) ||
-        start <= 0 ||
-        start > Date.now())) ||
-    (range !== "15m" && range !== "1h" && range !== "24h") ||
-    !Number.isInteger(queue) ||
-    !queues[queue] ||
-    (state !== null && !states.includes(state)) ||
-    !Number.isInteger(page) ||
-    page < 0 ||
-    page >= 400 ||
-    (!state && page) ||
-    (id !== null &&
-      (!id || Buffer.byteLength(id) > 512 || (id.includes(":") && id.split(":").length !== 3)))
-  )
-    return;
-  return { queue, page, holds, state: state ?? undefined, id: id ?? undefined, range, start };
-}
+import { readRedis } from "./store";
+import { workerConnections } from "./workers";
 
 function durationSummary(durations: number[]) {
   durations.sort((a, b) => a - b);
@@ -153,48 +81,9 @@ function summary(id: string, state: State | "unknown", row: (string | null)[]) {
   };
 }
 
-async function workerConnections(
-  client: RedisClient,
-  queues: Registry,
-  prefix: string,
-  database: number,
-) {
-  try {
-    // CLIENT LIST has no pagination. Avoid requesting it on large installations.
-    const info = await client.send("INFO", ["clients"]);
-    const connected = Number(/connected_clients:(\d+)/.exec(info)?.[1]);
-    if (!(connected <= 1000)) return null;
-    const clients: string = await client.send("CLIENT", ["LIST", "TYPE", "normal"]);
-    const workers = queues.map((): Worker[] => []);
-    const names = queues.map((queue) => `${prefix}:${Buffer.from(queue.name).toString("base64")}`);
-    for (const line of clients.split("\n")) {
-      const { id, name, age, idle, db } = Object.fromEntries(
-        line.split(" ").map((pair) => {
-          const split = pair.indexOf("=");
-          return [pair.slice(0, split), pair.slice(split + 1)];
-        }),
-      );
-      if (!name || Number(db) !== database) continue;
-      const index = names.findIndex((base) => name === base || name.startsWith(base + ":w:"));
-      if (index >= 0)
-        workers[index].push({
-          id,
-          ...identity(name.slice(names[index].length + 3)),
-          age: Number(age),
-          idle: Number(idle),
-        });
-    }
-    return workers;
-  } catch {
-    return null;
-  }
-}
-
 async function readSnapshot(
   client: RedisClient,
-  target: Target,
-  registry: Registry,
-  prefix: string,
+  { target, registry, prefix }: DashboardStore,
   payloads: boolean,
   query: Selection,
 ) {
@@ -221,7 +110,7 @@ async function readSnapshot(
     heldCount: number,
   ];
   const selected = registry[query.queue];
-  const range = query.range ?? "1h";
+  const range = query.range;
   const time = Date.now();
   const width = (rangeMinutes[range] * 60_000) / bucketCount;
   const [
@@ -252,7 +141,7 @@ async function readSnapshot(
     read<Result>(records, keys(selected.name), [
       queueKey(selected.name),
       String(query.state ? states.indexOf(query.state) + 1 : 0),
-      String(query.page * 25),
+      String(query.page * pageSize),
       query.id ?? "",
       String(time),
       String(width),
@@ -324,39 +213,6 @@ async function readSnapshot(
   return { queues, jobs, job, time, activity, interval, heldCount };
 }
 
-export async function inspect(
-  target: Target,
-  registry: Registry,
-  prefix: string,
-  payloads: boolean,
-  query: Selection,
-) {
-  const client = new RedisClient(target.url, {
-    tls: target.tls,
-    autoReconnect: false,
-    maxRetries: 0,
-    connectionTimeout: 2500,
-  });
-  let timer: Timer | undefined;
-  try {
-    return await Promise.race([
-      client.connect().then(() => readSnapshot(client, target, registry, prefix, payloads, query)),
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error("Redis timeout")), 5000);
-      }),
-    ]);
-  } finally {
-    clearTimeout(timer);
-    client.close();
-  }
+export async function inspect(store: DashboardStore, payloads: boolean, query: Selection) {
+  return readRedis(store, (client) => readSnapshot(client, store, payloads, query));
 }
-
-export type Snapshot = Awaited<ReturnType<typeof inspect>> & {
-  profile: string;
-  redisUri: string;
-  actions: boolean;
-  remote: boolean;
-  transport: string;
-  database: number;
-  payloads: boolean;
-};

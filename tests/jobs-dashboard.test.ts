@@ -1,4 +1,5 @@
 import { createJobs, defineJob, defineQueue, z } from "@prinpo/stack/jobs";
+import { createApiClient } from "@prinpo/stack/query";
 import { RedisClient } from "bun";
 import { spawnSync } from "node:child_process";
 import { mkdir, rm, symlink, writeFile } from "node:fs/promises";
@@ -6,9 +7,10 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 
-import type { Snapshot } from "../src/cli/jobs-dashboard/inspect";
+import type { Snapshot } from "../src/cli/jobs-dashboard/client";
+import type { App } from "../src/cli/jobs-dashboard/server/app";
 
-import { redisTarget } from "../src/cli/jobs-dashboard/registry";
+import { redisTarget } from "../src/cli/jobs-dashboard/server/store";
 import { createWorkerRuntime } from "../src/jobs/runtime";
 import { createTestDirectory } from "./test-utils/directory";
 import { type TestRedis, testRedis } from "./test-utils/redis";
@@ -97,6 +99,9 @@ async function dashboard(remote = false, actions = false, port?: number) {
     return {
       get,
       origin,
+      api: createApiClient<App>(origin, {
+        treaty: { headers: { authorization: "Bearer " + match[1], origin }, parseDate: false },
+      }).api,
       port: Number(boundPort),
       fallbackFrom: /Port (\d+) is in use/.exec(output)?.[1],
       post: (body: unknown, headers: Record<string, string> = {}) =>
@@ -194,7 +199,10 @@ test("private dashboard reads neither payloads nor unrelated queues, and starts 
     const keys = () => client.send("KEYS", [prefix + ":*"]).then((keys: string[]) => keys.sort());
     const before = await keys();
     await using view = await dashboard();
-    expect((await fetch(view.origin + "/snapshot")).status).toBe(401);
+    const denied = await fetch(view.origin + "/snapshot?page=-1");
+    expect(denied.status).toBe(401);
+    expect(denied.headers.get("cache-control")).toBe("no-store");
+    expect((await view.get("", { "sec-fetch-site": "cross-site" })).status).toBe(403);
     expect((await view.get("", { origin: "https://other.example" })).status).toBe(403);
     expect((await view.get("", { host: "unexpected.example" })).status).toBe(403);
     expect((await fetch(view.origin + "/snapshot", { method: "POST" })).status).toBe(405);
@@ -208,6 +216,9 @@ test("private dashboard reads neither payloads nor unrelated queues, and starts 
       "?page=-1",
       "?state=active&page=400",
       "?id=a:logs",
+      "?id=" + "ü".repeat(257),
+      "?state=active&holds=1",
+      "?page=1",
       "?id=" + "x".repeat(513),
     ])
       expect((await view.get(query)).status).toBe(400);
@@ -492,6 +503,11 @@ test("job actions require consent, validate input, isolate jobs and preserve nat
     expect((await view.post(pause, { authorization: "" })).status).toBe(401);
     expect((await view.post(pause, { "content-type": "text/plain" })).status).toBe(415);
     expect((await view.post({ ...pause, queue: 100 })).status).toBe(400);
+    const invalid = await view.post({ ...pause, unexpected: "private-value" });
+    expect(invalid.status).toBe(400);
+    expect(invalid.headers.get("cache-control")).toBe("no-store");
+    expect(await invalid.text()).not.toContain("private-value");
+    expect((await view.post({ ...pause, created: pause.created - 1 })).status).toBe(409);
     expect((await view.post(pause)).status).toBe(200);
     expect((await view.post(pause)).status).toBe(409);
     expect(await read()).toMatchObject({ state: "delayed", held: true });
@@ -503,8 +519,10 @@ test("job actions require consent, validate input, isolate jobs and preserve nat
     const edit = { ...(await request("edit")), input: '"updated"' };
     expect((await hidden.post(edit)).status).toBe(403);
     expect((await view.post({ ...edit, input: "{}" })).status).toBe(422);
+    expect((await view.post({ ...edit, held: false })).status).toBe(409);
     expect((await view.post(edit)).status).toBe(200);
     expect((await view.post(edit)).status).toBe(409);
+    expect((await view.post({ ...edit, operation: "clone" })).status).toBe(409);
     expect((await read()).payload?.input).toBe("updated");
     const clone = await view.post({ ...(await request("clone")), input: '"copy"' });
     expect(clone.status).toBe(200);
@@ -568,3 +586,48 @@ test("job actions require consent, validate input, isolate jobs and preserve nat
     await producer.close();
   }
 }, 20000);
+
+test("Eden round-trips exact IDs and job changes without querying unrelated queues", async () => {
+  const producer = createJobs({
+    name: crypto.randomUUID(),
+    prefix,
+    queues: { queue },
+    connection: redis.connection,
+    logging: false,
+  });
+  const client = new RedisClient(url);
+  const unrelated = prefix + ":empty:active";
+  try {
+    await producer.start();
+    await using view = await dashboard(true, true);
+    const id = "exact + & % ü";
+    const input = "2026-01-02T03:04:05.000Z";
+    const job = await producer.client.queue.add.export(input, { jobId: id });
+    const { data } = await view.api.snapshot.get({ query: { queue: 0, page: 0, range: "1h", id } });
+    expect(data?.job?.id).toBe(id);
+    expect(data?.job?.payload?.input).toBe(input);
+    // LLEN on this invalid index would fail a full dashboard read.
+    await client.send("SET", [unrelated, "not a list"]);
+    expect((await view.get()).status).toBe(503);
+    const action = {
+      queue: 0,
+      id,
+      name: "export",
+      created: job.timestamp,
+      state: "wait",
+      held: false,
+      operation: "clone",
+      input: JSON.stringify(input),
+      version: data?.job?.payload?.inputVersion ?? undefined,
+    } as const;
+    const clone = await view.api.actions.post(action);
+    expect(clone.status).toBe(200);
+    expect(clone.data?.id).not.toBe(id);
+    expect((await producer.client.queue.getJob(clone.data!.id))?.data).toBe(input);
+    await job.remove();
+  } finally {
+    await client.send("DEL", [unrelated]);
+    client.close();
+    await producer.close();
+  }
+});

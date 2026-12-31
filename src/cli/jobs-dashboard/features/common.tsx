@@ -1,11 +1,10 @@
 import { Inbox } from "lucide-react";
 
-import type { Snapshot } from "./inspect";
-import type { State } from "./queries";
+import type { Snapshot, State } from "../client";
 
-import { Badge } from "./ui/badge";
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "./ui/empty";
-import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
+import { Badge } from "../ui/badge";
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
+import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 
 export type Job = Snapshot["jobs"][number];
 export type Queue = Snapshot["queues"][number];
@@ -18,7 +17,7 @@ export const labels = {
   paused: "Paused",
   prioritized: "Prioritized",
   "waiting-children": "Waiting for children",
-};
+} satisfies Record<State, string>;
 export const stateNames = Object.keys(labels) as State[];
 export const count = (n: number) => n.toLocaleString();
 export const time = (ms: number) => (ms ? new Date(ms).toLocaleString() : "—");

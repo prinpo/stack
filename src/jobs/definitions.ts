@@ -1,4 +1,5 @@
 import type { StandardSchemaV1 } from "@standard-schema/spec";
+import type { JobsOptions } from "bullmq";
 
 import type {
   AnyJob,
@@ -45,6 +46,10 @@ export function defineQueue<const Name extends string, const Jobs extends Record
   if (Object.hasOwn(definition.jobs, "then"))
     throw new TypeError("Job name 'then' is reserved for promise interoperability");
   return { ...definition, name };
+}
+
+export function submissionOptions(queue: QueueDefinition, job: AnyJob, overrides?: JobsOptions) {
+  return { ...queue.options?.defaultJobOptions, ...job.defaults, ...overrides };
 }
 
 type ContextJob<S extends StandardSchemaV1, Result, P, Context> = Omit<

@@ -1,3 +1,4 @@
+import { useMutation } from "@prinpo/stack/query";
 import {
   ChevronRight,
   Clock,
@@ -10,48 +11,66 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 
-import type { Snapshot } from "./inspect";
+import { type Snapshot, eden } from "../client";
+import { type Operation, available } from "../operations";
+import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
+import { Button } from "../ui/button";
+import { Input } from "../ui/input";
+import { Textarea } from "../ui/textarea";
 
-import { type Operation, type SelectedJob, available } from "./operations";
-import { Alert, AlertDescription, AlertTitle } from "./ui/alert";
-import { Button } from "./ui/button";
-import { Input } from "./ui/input";
-import { Textarea } from "./ui/textarea";
+function actionError(status: number) {
+  const errors: Record<number, string> = {
+    401: "Session expired. Reopen the private link.",
+    403: "Action unavailable. Check your session and Redis permissions.",
+    409: "Job changed. Refresh and review it before trying again.",
+    413: "Input exceeds the size limit of 64 KiB.",
+    422: "Input does not match the local job schema. Check the JSON fields and types.",
+    429: "Another change is in progress. Try again shortly.",
+  };
+  return errors[status] ?? "Could not confirm the change. Check Redis and refresh before retrying.";
+}
 
 const choices = {
   pause: {
+    success: "Job paused. Find it under Delayed.",
     label: "Pause job",
     icon: Pause,
     description:
       "Hold this job in Delayed until you resume it or 1 Jan 2099 UTC. This replaces any current schedule.",
   },
   resume: {
+    success: "Job resumed.",
     label: "Resume job",
     icon: Play,
     description: "Return this job to the queue now, keeping its priority.",
   },
   retry: {
+    success: "Retry queued.",
     label: "Retry job",
     icon: RotateCcw,
     description:
       "Requeue this ID with its current input and reset both attempt counters. This may repeat side effects.",
   },
   promote: {
+    success: "Job queued.",
     label: "Run now",
     icon: Zap,
     description: "Remove the delay and return this job to the queue.",
   },
   reschedule: {
+    success: "Delay updated.",
     label: "Reschedule",
     icon: Clock,
     description: "Replace the remaining delay, starting from now.",
   },
   edit: {
+    success: "Input saved.",
     label: "Edit input",
     icon: FilePenLine,
     description: "Save validated JSON on this job. The schedule and job ID stay the same.",
   },
   clone: {
+    success: "Clone queued.",
     label: "Clone job",
     icon: CopyPlus,
     description:
@@ -59,21 +78,16 @@ const choices = {
   },
 };
 
-export type Controls = { token: string; onChange: (id: string) => void };
+type SelectedJob = NonNullable<Snapshot["job"]>;
+export type Controls = { data: Snapshot; index: number; onChange: (id: string) => void };
 
-export function JobActions({
-  data,
-  job,
-  index,
-  token,
-  onChange,
-}: Controls & { data: Snapshot; job: SelectedJob; index: number }) {
+export function JobActions({ data, job, index, onChange }: Controls & { job: SelectedJob }) {
   const [draft, setDraft] = useState<{ operation: Operation; original: SelectedJob }>();
   const [input, setInput] = useState("");
   const [minutes, setMinutes] = useState("15");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [message, setMessage] = useState("");
+  const change = useMutation(eden.actions.post.mutationOptions());
+  const busy = change.isPending;
+  const [invalidJson, setInvalidJson] = useState(false);
   const queue = data.queues[index];
   if (!data.actions)
     return (
@@ -87,11 +101,13 @@ export function JobActions({
     );
   if (!queue.definitions.some((d) => d.name === job.name))
     return <p>No local definition for this job. Actions are unavailable.</p>;
-  const options = available(job, data.payloads);
+  const options = available(job, data.payloads && !!job.payload?.inputVersion);
   if (!draft)
     return (
       <>
-        {message && <Alert role="status">{message}</Alert>}
+        {change.isSuccess && (
+          <Alert role="status">{choices[change.variables.operation].success}</Alert>
+        )}
         {job.state === "active" && (
           <p className="muted">This job is running. You can’t pause or edit a running handler.</p>
         )}
@@ -107,8 +123,8 @@ export function JobActions({
                 className="justify-start gap-3"
                 variant="ghost"
                 onClick={() => {
-                  setError("");
-                  setMessage("");
+                  change.reset();
+                  setInvalidJson(false);
                   setDraft({ operation, original: job });
                   setInput(JSON.stringify(job.payload?.input, null, 2) ?? "");
                 }}
@@ -135,79 +151,52 @@ export function JobActions({
   const { label, description } = choices[operation];
   const editing = operation === "edit" || operation === "clone";
   const stale =
+    job.name !== original.name ||
     job.created !== original.created ||
     job.state !== original.state ||
     job.held !== original.held ||
     (editing && job.payload?.inputVersion !== original.payload?.inputVersion);
-  async function submit() {
-    setError("");
+  const error = invalidJson
+    ? "Enter valid JSON. Wrap text in double quotes."
+    : change.error && actionError(change.error.status);
+  function submit() {
+    setInvalidJson(false);
     if (editing) {
       try {
         JSON.parse(input);
       } catch {
-        setError("Enter valid JSON. Wrap text in double quotes.");
+        setInvalidJson(true);
         return;
       }
     }
     const { id, created, state, held, name } = original;
-    setBusy(true);
-    try {
-      const response = await fetch("/actions", {
-        method: "POST",
-        headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
-        body: JSON.stringify({
-          queue: index,
-          id,
-          created,
-          state,
-          held,
-          name,
-          operation,
-          ...(editing && { input, version: original.payload?.inputVersion }),
-          ...(operation === "reschedule" && { minutes: Number(minutes) }),
-        }),
-      });
-      if (!response.ok) {
-        const errors: Record<number, string> = {
-          401: "Session expired. Reopen the private link.",
-          403: "Action unavailable. Check your session and Redis permissions.",
-          409: "Job changed. Refresh and review it before trying again.",
-          413: "Input exceeds the size limit of 64 KiB.",
-          422: "Input does not match the local job schema. Check the JSON fields and types.",
-          429: "Another change is in progress. Try again shortly.",
-        };
-        setError(
-          errors[response.status] ??
-            "Could not confirm the change. Check Redis and refresh before retrying.",
-        );
-        return;
-      }
-      const result = await response.json();
-      setDraft(undefined);
-      setMessage(
-        {
-          pause: "Job paused. Find it under Delayed.",
-          resume: "Job resumed.",
-          retry: "Retry queued.",
-          edit: "Input saved.",
-          promote: "Job queued.",
-          reschedule: "Delay updated.",
-          clone: "Clone queued.",
-        }[operation],
-      );
-      onChange(result.id);
-    } catch {
-      setError("Connection lost. Refresh to check the outcome before retrying.");
-    } finally {
-      setBusy(false);
-    }
+    if (state === "unknown") return;
+    change.mutate(
+      {
+        queue: index,
+        id,
+        created,
+        state,
+        held,
+        name,
+        operation,
+        ...(editing && { input, version: original.payload?.inputVersion ?? undefined }),
+        ...(operation === "reschedule" && { minutes: Number(minutes) }),
+      },
+      {
+        onSuccess: (result) => {
+          setDraft(undefined);
+          onChange(result.id);
+        },
+      },
+    );
   }
   return (
     <form
       className="grid gap-3"
       onSubmit={(event) => {
         event.preventDefault();
-        if (!busy && !stale) void submit();
+        if (!busy && !stale) submit();
       }}
     >
       <h3>{label}</h3>

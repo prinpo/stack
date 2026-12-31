@@ -1,9 +1,9 @@
 import { Child, ChildPool, DELAY_TIME_1, type Job, type Processor, Worker } from "bullmq";
-import { hostname } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { beforeDeadline } from "./deadline";
 import { jobsCleanupTimeoutMs } from "./lifecycle";
+import { workerNameSuffix } from "./worker-identity";
 
 type PoolOptions = ConstructorParameters<typeof ChildPool>[0];
 
@@ -102,17 +102,7 @@ export class JobsWorker extends Worker<unknown, unknown> {
   async identify() {
     const client = await this.backend.blockingClient;
     if (!client) return;
-    const label = (value = "") => value.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 100);
-    const service = label(process.env.STACK_WORKER_SERVICE ?? process.env.DOCKER_SERVICE_NAME);
-    const metadata = [
-      this.id,
-      Date.now(),
-      label(hostname()),
-      process.pid,
-      service,
-      this.concurrency,
-    ];
-    const name = this.clientName(`:w:${this.opts.name ?? ""}:stack:${metadata.join(":")}`);
+    const name = this.clientName(workerNameSuffix(this.id, this.concurrency, this.opts.name));
     const announce = () => void client.clientSetName(name).catch(() => {});
     client.on("ready", announce);
     announce();

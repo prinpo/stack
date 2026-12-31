@@ -90,6 +90,8 @@ The same artifact can run under different dynamic settings; configuration change
 
 Use `HOST=0.0.0.0` when a deployment must listen beyond container loopback; defaults are `HOST=127.0.0.1` and `PORT=3000`. Set values through declared server configuration or process overrides, without redeclaring Stack-owned connection schemas. Keep Bun's automatic dotenv loading disabled and let Varlock select profile files.
 
+`stack start` and direct startup with `NODE_ENV=production` require the configured `HOST` and `PORT`. If the address is busy, startup fails with `EADDRINUSE` before managed migrations or application imports. This applies to backend and frontend-only deployments. Local `stack preview` can still choose the next available port.
+
 Frontend-only startup reads connection settings and public client dynamics without resolving unrelated backend credentials, unless a managed database requires full server configuration for migration. Public runtime HTML uses `Cache-Control: no-store`; avoid deployment caching that would retain another deployment's configuration.
 
 ## Migrations and auth readiness

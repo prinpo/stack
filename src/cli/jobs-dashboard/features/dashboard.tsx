@@ -3,8 +3,6 @@ import {
   AlertTriangle,
   Cpu,
   Database,
-  Eye,
-  LockKeyhole,
   Monitor,
   Moon,
   PanelLeft,
@@ -16,21 +14,21 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 
-import type { Snapshot } from "./inspect";
-import type { State } from "./queries";
+import type { State } from "../client";
 
-import { JobActivity, QueueStates } from "./activity";
-import { Hint, type Queue, count, duration, time } from "./common";
+import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
+import { Badge } from "../ui/badge";
+import { Button } from "../ui/button";
+import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "../ui/sheet";
+import { Skeleton } from "../ui/skeleton";
+import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
+import { TooltipProvider } from "../ui/tooltip";
+import { JobActivity } from "./activity";
+import { Hint, count, time } from "./common";
 import { Inspector } from "./job-details";
+import { QueueList, blocked } from "./queue-list";
+import { QueueStates } from "./queue-states";
 import { QueueTabs } from "./queue-tabs";
-import { Alert, AlertDescription, AlertTitle } from "./ui/alert";
-import { Badge } from "./ui/badge";
-import { Button } from "./ui/button";
-import { Input } from "./ui/input";
-import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "./ui/sheet";
-import { Skeleton } from "./ui/skeleton";
-import { ToggleGroup, ToggleGroupItem } from "./ui/toggle-group";
-import { TooltipProvider } from "./ui/tooltip";
 import { useDashboard } from "./use-dashboard";
 
 function Theme() {
@@ -69,111 +67,18 @@ function Theme() {
   );
 }
 
-function blocked(q: Queue) {
-  return !q.paused && q.workers?.length === 0 && (q.totals.wait > 0 || q.totals.prioritized > 0);
-}
-
-function QueueList({
-  data,
-  selected,
-  choose,
-}: {
-  data: Snapshot;
-  selected: number;
-  choose: (index: number, state?: State) => void;
-}) {
-  const [search, setSearch] = useState("");
-  return (
-    <>
-      <div className="sidebar-heading">
-        Queues <span>{data.queues.length}</span>
-      </div>
-      {data.queues.length > 6 && (
-        <Input
-          placeholder="Find queue"
-          aria-label="Find queue"
-          value={search}
-          onChange={(event) => setSearch(event.target.value)}
-        />
-      )}
-      <nav aria-label="Queues">
-        {data.queues.map((q, i) => {
-          if (!q.name.toLowerCase().includes(search.toLowerCase())) return null;
-          const workers = q.workers?.length;
-          const pending = q.totals.wait + q.totals.prioritized + q.totals.paused;
-          const label = q.paused
-            ? "Paused"
-            : workers === undefined
-              ? "Workers unknown"
-              : !workers
-                ? blocked(q) || q.totals.active || q.totals.delayed
-                  ? "No workers"
-                  : "Idle · No workers"
-                : workers + " worker" + (workers === 1 ? "" : "s");
-          const age = q.oldestWaiting ? duration(data.time - q.oldestWaiting) : null;
-          return (
-            <div key={q.alias} className={cn("queue-entry", selected === i && "selected")}>
-              <Button
-                variant="ghost"
-                className="queue-button"
-                aria-current={selected === i ? "page" : undefined}
-                onClick={() => choose(i)}
-                title={age ? q.name + " · Next waiting job enqueued " + age + " ago" : q.name}
-              >
-                <span className="truncate">{q.name}</span>
-                <small className={cn((q.paused || blocked(q)) && "warning")}>
-                  {label}
-                  {pending > 0 && " · " + count(pending) + " pending"}
-                </small>
-              </Button>
-              {!!q.totals.failed && (
-                <Hint label={"View failures in " + q.name}>
-                  <Button
-                    variant="ghost"
-                    size="xs"
-                    className="failures"
-                    aria-label={q.name + " · " + q.totals.failed + " failed jobs"}
-                    onClick={() => choose(i, "failed")}
-                  >
-                    {count(q.totals.failed)}
-                  </Button>
-                </Hint>
-              )}
-            </div>
-          );
-        })}
-        {!data.queues.some((q) => q.name.toLowerCase().includes(search.toLowerCase())) && (
-          <p>No queues found.</p>
-        )}
-      </nav>
-      <div className="session">
-        <strong>
-          <Server />
-          {data.profile}
-        </strong>
-        <span>
-          <Database />
-          {data.remote ? "Remote" : "Local"} · {data.transport} · DB {data.database}
-        </span>
-        <span className={cn((data.actions || data.payloads) && "warning")}>
-          {data.payloads ? <Eye /> : <LockKeyhole />}
-          {data.actions ? "Actions on" : "Read only"} · Payloads{" "}
-          {data.payloads ? "visible" : "hidden"}
-        </span>
-      </div>
-    </>
-  );
-}
-
-export function Dashboard({ token }: { token: string }) {
-  const { result, query, navigate, live, setLive, busy, error, samples, refresh } =
-    useDashboard(token);
+export function Dashboard() {
+  const { result, query, navigate, live, setLive, busy, error, samples, refresh } = useDashboard();
   const [tab, setTab] = useState("jobs");
   const [term, setTerm] = useState("");
   const [drawer, setDrawer] = useState(false);
   const data = result?.data;
   const displayed = result?.query ?? query;
   const queue = data?.queues[displayed.queue];
+  function showTab(tab: string) {
+    setTab(tab);
+    document.querySelector(".queue-tabs")?.scrollIntoView({ block: "start" });
+  }
   function choose(index: number, state?: State) {
     setDrawer(false);
     setTerm("");
@@ -184,9 +89,8 @@ export function Dashboard({ token }: { token: string }) {
   }
   function filter(state?: State, start?: number) {
     setTerm("");
-    setTab("jobs");
-    navigate({ ...displayed, state, start, holds: false, page: 0, id: undefined });
-    document.querySelector(".queue-tabs")?.scrollIntoView({ block: "start" });
+    showTab("jobs");
+    navigate({ ...displayed, state, start, holds: undefined, page: 0, id: undefined });
   }
   const stalled = data?.queues.filter(blocked) ?? [];
   const waitingForWorkers = queue && blocked(queue);
@@ -297,10 +201,7 @@ export function Dashboard({ token }: { token: string }) {
                     aria-live="polite"
                     variant="ghost"
                     size="sm"
-                    onClick={() => {
-                      setTab("workers");
-                      document.querySelector(".queue-tabs")?.scrollIntoView({ block: "start" });
-                    }}
+                    onClick={() => showTab("workers")}
                   >
                     {waitingForWorkers ? <AlertTriangle /> : <Server />}
                     {waitingForWorkers
@@ -313,14 +214,7 @@ export function Dashboard({ token }: { token: string }) {
                   </Button>
                 </Hint>
                 <Hint label="Queue settings from the local registry. Deployed workers may differ.">
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => {
-                      setTab("definitions");
-                      document.querySelector(".queue-tabs")?.scrollIntoView({ block: "start" });
-                    }}
-                  >
+                  <Button variant="ghost" size="sm" onClick={() => showTab("definitions")}>
                     <Cpu />
                     Concurrency {queue.concurrency} · {queue.execution}
                   </Button>
@@ -355,10 +249,9 @@ export function Dashboard({ token }: { token: string }) {
               filter={filter}
             />
             <Inspector
-              token={token}
               onChange={(id) => navigate({ ...displayed, id })}
               data={data}
-              queue={queue}
+              index={displayed.queue}
               id={query.id}
               loading={query !== displayed && !error}
               error={error}

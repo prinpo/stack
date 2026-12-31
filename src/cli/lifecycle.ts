@@ -18,10 +18,10 @@ import { loadStaticEnv, readJobsShutdownTimeout, selectedServerValues } from "..
 import { jobsCleanupTimeoutMs } from "../jobs/lifecycle";
 import { sessionCompose } from "./compose";
 import { buildDatabase } from "./database-build";
-import { frontendArguments, frontendEnvironment, frontendOrigin } from "./frontend";
+import { frontendArguments, frontendEnvironment } from "./frontend";
+import { portlessOrigin, sessionListeners } from "./listeners";
 import { environment, profileArgs, takeOptions } from "./options";
 import { type Area, type BuildResult, buildSummary, heading, intro, restartNotice } from "./output";
-import { portlessOrigin, reserveApiPort } from "./portless";
 import {
   builtHttpEntry,
   builtWorkerEntry,
@@ -248,7 +248,7 @@ function developmentCommands(app: ReturnType<typeof capabilities>, managedWatch:
   if (app.frontend)
     commands.push({
       area: "frontend",
-      args: [...frontendArguments("dev"), "--strictPort", "--clearScreen", "false"],
+      args: [...frontendArguments("dev"), "--clearScreen", "false"],
     });
   return commands;
 }
@@ -335,7 +335,8 @@ async function localSession(
     env.APP_ORIGIN ??= origin.url;
     console.log(`Portless → ${origin.url}`);
   }
-  let apiPort: string | undefined;
+  let ports = new DisposableStack();
+  let listeners: Awaited<ReturnType<typeof sessionListeners>>;
   let children: ChildProcess[] = [];
   const areas = new WeakMap<ChildProcess, Area>();
   const gracePeriods = new WeakMap<ChildProcess, number>();
@@ -408,17 +409,13 @@ async function localSession(
     launched = true;
     const sessionEnv = {
       ...env,
-      // Vite receives its listener via flags. The managed proxy must see the
-      // private API or the configured external backend, never Vite itself.
-      ...(origin && app.frontend && { HOST: apiPort ? "127.0.0.1" : undefined, PORT: apiPort }),
+      ...listeners.overrides,
       _STACK_LOCAL_SESSION: "1",
       ...(!watching && { _STACK_DATABASE_BUILT: "1", _SERVE_CLIENT: app.frontend ? "1" : "0" }),
     };
     for (const command of targets) {
       const child = spawnBun(
-        origin && command.area === "frontend"
-          ? [...command.args, "--host", origin.host, "--port", origin.port]
-          : command.args,
+        command.area === "frontend" ? [...command.args, ...listeners.frontendArgs] : command.args,
         watching && command.area === "frontend" ? frontendEnvironment(sessionEnv) : sessionEnv,
         "inherit",
         command.area,
@@ -520,6 +517,11 @@ async function localSession(
             await stopChildren(previous);
             if (!closing && launched) {
               restartNotice(changedPath, commands.length > 1);
+              if (fullRestart && !origin) {
+                ports.dispose();
+                ports = new DisposableStack();
+                listeners = await sessionListeners(ports, app, env, watching, origin);
+              }
               await launch(commands.filter((command) => restart(command.area)));
             }
           })
@@ -551,11 +553,7 @@ async function localSession(
       cancellation.signal,
     );
     if (preStatus) close(preStatus);
-    using api =
-      !closing && origin && app.frontend && app.backend ? reserveApiPort(origin.port) : undefined;
-    apiPort = api?.port;
-    if (!closing && watching && app.frontend && (app.backend || app.worker) && !env.APP_ORIGIN)
-      env._STACK_FRONTEND_ORIGIN = await frontendOrigin(env);
+    if (!closing) listeners = await sessionListeners(ports, app, env, watching, origin);
     if (!closing) await launch();
     process.exitCode = await completed;
   } catch (error) {
@@ -567,6 +565,7 @@ async function localSession(
       for (const watcher of watchers) watcher.close();
       await restarting;
       await stopChildren(children);
+      ports.dispose();
       if (runPost && scripts?.post) {
         postCancellation = new AbortController();
         const status = await runLifecycleScript(

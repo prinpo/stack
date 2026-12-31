@@ -61,7 +61,7 @@ const dashboard = defineCommand({
     if (!/^[\w.-]+$/.test(profile)) throw new Error("Invalid --env profile name.");
     if (!values.remote && profile !== "development")
       throw new Error("Use --remote to inspect a non-development profile.");
-    if (!existsSync(new URL("./jobs-dashboard/server.ts", import.meta.url)))
+    if (!existsSync(new URL("./jobs-dashboard/server/index.ts", import.meta.url)))
       throw new Error("Run the dashboard from the source app with the installed Stack package.");
     intro("Jobs dashboard", profile);
     const { startDashboard } = await import("./jobs-dashboard/server");

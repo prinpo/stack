@@ -20,6 +20,7 @@ import { afterEach, expect, test } from "vite-plus/test";
 
 import { dependencies, devDependencies, version } from "../package.json";
 import { createTestDirectory } from "./test-utils/directory";
+import { freePort, listenOnTestPort } from "./test-utils/port";
 
 const cli = resolve("src/cli/main.ts");
 const directories: string[] = [];
@@ -469,16 +470,6 @@ test("a failed rebuild invalidates the previous manifest and cannot start partia
   expect(result.stderr).toContain("Run stack build");
 });
 
-async function freePort() {
-  const server = createServer();
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  const address = server.address();
-  if (!address || typeof address === "string") throw new Error("No fixture port");
-  await new Promise<void>((done) => server.close(() => done()));
-  return address.port;
-}
-
 function launch(cwd: string, args: string[], env: NodeJS.ProcessEnv, entry = cli) {
   const child = spawn("bun", ["--no-env-file", entry, ...args], {
     cwd,
@@ -608,9 +599,22 @@ test.each(["start", "preview"])(
     const result = run(cwd, ["build"]);
     expect(result.status, result.stdout + result.stderr).toBe(0);
     await rm(join(cwd, "src/index.html"));
-    const port = await freePort();
-    const app = launch(cwd, [command, "--env", "staging"], { PORT: String(port) });
-    const origin = `http://127.0.0.1:${port}`;
+    await using occupied = createServer();
+    const requested = await listenOnTestPort(occupied);
+    const args = [command, "--env", "staging"];
+    if (command === "start") {
+      const conflict = run(cwd, args, { PORT: String(requested) });
+      expect(conflict.status, conflict.stderr).toBe(1);
+      expect(conflict.stderr).toContain("EADDRINUSE");
+      expect(conflict.stdout).not.toContain("Using port");
+      await new Promise<void>((done) => occupied.close(() => done()));
+    }
+    const app = launch(cwd, args, { PORT: String(requested) });
+    const listening = /App listening at (http:\/\/127\.0\.0\.1:\d+)/;
+    await expect.poll(app.output).toMatch(listening);
+    const origin = app.output().match(listening)![1];
+    if (command === "start") expect(Number(new URL(origin).port)).toBe(requested);
+    else expect(Number(new URL(origin).port)).toBeGreaterThan(requested);
     await expect
       .poll(async () => {
         try {
@@ -827,6 +831,46 @@ test("Portless keeps the frontend listener separate from a standalone API config
   expect(frontend.output()).toContain("https://ui.localhost");
   expect(backend.output()).toContain("https://api.localhost");
 }, 25_000);
+
+test("development shares fallback ports across Vite, the API and worker reloads", async () => {
+  await using occupied = createServer();
+  const requested = await listenOnTestPort(occupied);
+  const cwd = await project({
+    "src/index.html": "<html><head></head><body>Development</body></html>",
+    "package.json": '{"type":"module"}',
+    "src/routes/__root.tsx":
+      'import { createRootRoute } from "@prinpo/stack/react"; export const Route = createRootRoute();',
+    "vite.config.ts": `import { stack } from "@prinpo/stack/vite";
+      export default { plugins: [stack({api:true})], server:{ host:"127.0.0.1", port:${requested} } };`,
+    "src/server/index.ts":
+      'import { startServer } from "@prinpo/stack/server"; await startServer(() => import("./app"));',
+    "src/server/app.ts": `import { Elysia } from "@prinpo/stack/server";
+      import { ENV } from "@prinpo/stack/env";
+      export const app = new Elysia().get("/api/health", () => ({pid:process.pid, port:ENV.PORT, origin:ENV.APP_ORIGIN}));`,
+    "src/server/worker.ts":
+      'console.log("worker-port=" + process.env.PORT); setInterval(()=>{},1000);',
+    "env/server/.env.development": `PORT=${requested}\n`,
+  });
+  const app = launch(cwd, ["dev"], {});
+  await expect.poll(app.output, { timeout: 10000 }).toMatch(/Local:\s+http:\/\/127\.0\.0\.1:\d+/);
+  const origin = app.output().match(/Local:\s+(http:\/\/127\.0\.0\.1:\d+)/)![1];
+  const health = () =>
+    fetch(origin + "/api/health")
+      .then((res) => res.json())
+      .catch(() => undefined);
+  await expect.poll(async () => (await health())?.origin ?? app.output()).toBe(origin);
+  const before = await health();
+  expect(before.port).toBeGreaterThan(requested);
+  expect(Number(new URL(origin).port)).toBeGreaterThan(before.port);
+  expect(app.output()).toContain("worker-port=" + before.port);
+  await writeFile(
+    join(cwd, "src/server/worker.ts"),
+    'console.log("reloaded-port=" + process.env.PORT); setInterval(()=>{},1000);',
+  );
+  await expect.poll(app.output, { timeout: 10000 }).toContain("reloaded-port=" + before.port);
+  await expect.poll(async () => (await health())?.port).toBe(before.port);
+  expect((await health()).pid).not.toBe(before.pid);
+}, 30_000);
 
 test("development restarts frontend and backend on server env changes and cleans up both on termination", async () => {
   const backendPort = await freePort();
@@ -1537,7 +1581,12 @@ test("standalone keeps managed migrations, auth, a worker and application tools 
   const target = await mkdtemp(join(tmpdir(), "stack-migrations-"));
   directories.push(target);
   await cp(join(cwd, "dist/standalone"), target, { recursive: true, verbatimSymlinks: true });
-  const result = run(target, ["start"], {}, join(target, "node_modules/.bin/stack"));
+  const result = run(
+    target,
+    ["start"],
+    { PORT: String(await freePort()) },
+    join(target, "node_modules/.bin/stack"),
+  );
   expect(result.status, result.stderr).toBe(0);
   expect(result.stdout).toContain("migration verified");
   const worker = run(target, ["worker"], {}, join(target, "node_modules/.bin/stack"));
@@ -1545,7 +1594,7 @@ test("standalone keeps managed migrations, auth, a worker and application tools 
   expect(worker.stdout).toContain("function");
 }, 60000);
 
-test("workspace doctor reports conflicting listeners while skipping excluded apps and resolvers", async () => {
+test("workspace doctor permits shared preferences and flags conflicting strict Vite ports", async () => {
   const root = await project({
     "package.json": JSON.stringify({
       workspaces: { packages: ["apps/*", "!apps/skip"], catalog: { "@prinpo/stack": version } },
@@ -1565,17 +1614,31 @@ test("workspace doctor reports conflicting listeners while skipping excluded app
     "apps/skip/src/server/index.ts": "",
   });
   const result = run(join(root, "apps/one"), ["doctor", "--workspace", "--json"]);
-  expect(result.status).toBe(1);
+  expect(result.status).toBe(0);
   const report = JSON.parse(result.stdout);
   expect(report.applications).toHaveLength(2);
-  expect(report.issues).toEqual(["Duplicate port 4200: one backend, two frontend"]);
+  expect(report.issues).toEqual([]);
   const plain = run(root, ["doctor", "--workspace"]);
-  expect(plain.status).toBe(1);
-  expect(plain.stdout).toContain("! one  apps/one");
-  expect(plain.stdout).toContain("! two  apps/two");
+  expect(plain.status).toBe(0);
   expect(plain.stdout).toContain("Dev port: backend 4200");
   expect(plain.stdout).toContain("Dev port: frontend 4200");
-  expect(plain.stderr).toContain("Duplicate port 4200: one backend, two frontend");
+
+  const fixed = "export default {server:{port:4200, strictPort:true}};";
+  await writeFiles(root, {
+    "apps/one/src/index.html": "",
+    "apps/one/vite.config.ts": fixed,
+    "apps/two/vite.config.ts": fixed,
+  });
+  const strict = run(join(root, "apps/one"), ["doctor", "--workspace", "--json"]);
+  expect(strict.status).toBe(1);
+  expect(JSON.parse(strict.stdout).issues).toEqual([
+    "Duplicate port 4200: one frontend, two frontend",
+  ]);
+  const conflicts = run(root, ["doctor", "--workspace"]);
+  expect(conflicts.status).toBe(1);
+  expect(conflicts.stdout).toContain("! one  apps/one");
+  expect(conflicts.stdout).toContain("! two  apps/two");
+  expect(conflicts.stderr).toContain("Duplicate port 4200: one frontend, two frontend");
   await expect(readFile(join(root, "apps/one/resolved"))).rejects.toThrow();
 });
 

@@ -1,60 +1,26 @@
-import { Check, Copy, LockKeyhole } from "lucide-react";
+import { LockKeyhole } from "lucide-react";
 import { useState } from "react";
 
-import type { Snapshot } from "./inspect";
+import type { Snapshot } from "../client";
 
-import { Blank, Progress, type Queue, Status, duration, elapsed, time } from "./common";
+import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
+import { Button } from "../ui/button";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "../ui/sheet";
+import { Skeleton } from "../ui/skeleton";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "../ui/tabs";
+import { CodeBlock, CopyButton } from "./code-block";
+import { Blank, Progress, Status, duration, elapsed, time } from "./common";
 import { type Controls, JobActions } from "./job-actions";
-import { Alert, AlertDescription, AlertTitle } from "./ui/alert";
-import { Button } from "./ui/button";
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "./ui/sheet";
-import { Skeleton } from "./ui/skeleton";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
-
-function CopyButton({ value, label }: { value: string; label: string }) {
-  const [message, setMessage] = useState("");
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(value);
-      setMessage("Copied");
-    } catch {
-      setMessage("Select text to copy");
-    }
-    setTimeout(() => setMessage(""), 2000);
-  }
-  return (
-    <Button variant="ghost" size="xs" onClick={copy} aria-label={"Copy " + label}>
-      {message === "Copied" ? <Check /> : <Copy />}
-      <span aria-live="polite">{message}</span>
-    </Button>
-  );
-}
-
-export function CodeBlock({ label, value }: { label: string; value: unknown }) {
-  if (value === undefined) return null;
-  const text = typeof value === "string" ? value : JSON.stringify(value, null, 2);
-  return (
-    <section className="code-block">
-      <h3>
-        {label}
-        <CopyButton value={text} label={label} />
-      </h3>
-      <pre>{text}</pre>
-    </section>
-  );
-}
 
 function Details({
   data,
-  queue,
+  index,
   job,
-  token,
   onChange,
 }: Controls & {
-  data: Snapshot;
-  queue: Queue;
   job: NonNullable<Snapshot["job"]>;
 }) {
+  const queue = data.queues[index];
   const { payload } = job;
   const [tab, setTab] = useState("overview");
   const definition = queue.definitions.find((item) => item.name === job.name);
@@ -96,13 +62,7 @@ function Details({
           <TabsTrigger value="actions">Actions</TabsTrigger>
         </TabsList>
         <TabsContent keepMounted={data.actions} value="actions">
-          <JobActions
-            data={data}
-            job={job}
-            index={data.queues.indexOf(queue)}
-            token={token}
-            onChange={onChange}
-          />
+          <JobActions data={data} job={job} index={index} onChange={onChange} />
         </TabsContent>
         <TabsContent value="overview">
           {job.state === "failed" && !payload?.error && (
@@ -195,16 +155,13 @@ function Details({
 export function Inspector({
   id,
   data,
-  queue,
+  index,
   loading,
   error,
   close,
-  token,
   onChange,
 }: Controls & {
   id?: string;
-  data: Snapshot;
-  queue: Queue;
   loading: boolean;
   error?: string;
   close: () => void;
@@ -220,7 +177,7 @@ export function Inspector({
       <SheetContent className="inspector">
         <SheetHeader>
           <SheetDescription>
-            {data.profile} / {queue.name}
+            {data.profile} / {data.queues[index].name}
           </SheetDescription>
           <SheetTitle>{job?.name ?? "Job details"}</SheetTitle>
           <div className="flex items-center gap-1">
@@ -230,14 +187,7 @@ export function Inspector({
         </SheetHeader>
         {error && <Alert variant="destructive">{error}</Alert>}
         {job ? (
-          <Details
-            key={job.id}
-            token={token}
-            onChange={onChange}
-            data={data}
-            queue={queue}
-            job={job}
-          />
+          <Details key={job.id} onChange={onChange} data={data} index={index} job={job} />
         ) : loading ? (
           <Skeleton className="h-40" />
         ) : (

@@ -26,6 +26,8 @@ Install Bun and application-local Vite+ tooling. Run direct Vite+ commands with 
 
 The [Stack Vite preset](frontend.md) combines React, file-route generation, optional public-client environment delivery, and optional API proxying. With `stack({ api: true })`, the browser uses its own origin for `/api`, and Vite forwards those requests to the backend. Stack reads only connection settings and dependencies from the server schema to derive that target; unrelated credential resolvers do not run. Wildcard backend binds map to loopback for proxy connections.
 
+Stack selects available ports after the pre script. The managed Vite proxy and worker use the selected backend `PORT`. Vite has its own preferred port (default 5173) and skips busy ports unless you set `server.strictPort: true`. Open the URL printed at startup. An inferred `APP_ORIGIN` follows the selected browser URL or, for backend-only apps, the API URL. Explicit origins and proxy targets stay fixed.
+
 File-route generation owns generated route output. Keep generated files out of formatting/linting and modify route source instead. Configuration remains native Vite+ configuration at the application root. Public files live under `src/public/`; HTML at `src/index.html` references `/main.tsx` because `src/` is Vite's root.
 
 ## Named URLs with Portless
@@ -58,7 +60,7 @@ Declare shared packages in the consuming member's dependencies with `"@workspace
 
 Without a worker or workspace dependencies, Stack uses Bun's code watcher for the backend. Frontend/backend output has distinct labels, including stderr, and screen clearing is disabled. Native tool colors are preserved in terminals. `NO_COLOR` disables colors; `FORCE_COLOR` can force them.
 
-An unexpected application process exit stops its siblings and fails the session. Ctrl+C stops application processes and the optional dashboard, then managed Compose services. Use one managed development session for an application to avoid conflicting ports.
+An unexpected application process exit stops its siblings and fails the session. Ctrl+C stops application processes and the optional dashboard, then managed Compose services. Use one managed session per Compose project. HTTP port selection does not change published Compose ports.
 
 ### Jobs dashboard
 

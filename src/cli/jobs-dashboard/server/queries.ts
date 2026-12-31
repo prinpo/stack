@@ -1,3 +1,5 @@
+import { pageSize, sampleSize } from "../pagination";
+
 // BullMQ 6 Redis layout. Deliberately avoid Queue (initializes metadata),
 // QueueEvents and the native getters that can run write-capable scripts.
 // EVAL_RO makes the read boundary enforceable by Redis and a read-only ACL.
@@ -7,7 +9,7 @@ const sets = ["prioritized", "delayed", "waiting-children", "completed", "failed
 // promotion still work. BullMQ reserves 12 low bits for intra-ms ordering.
 export const holdUntil = Date.UTC(2099, 0, 1);
 export const holdScore = holdUntil * 4096;
-export const states = [...lists, ...sets];
+export const states = [...lists, ...sets] as const;
 export type State = (typeof states)[number];
 
 export const summaryFields = [
@@ -99,7 +101,7 @@ export const records =
   totals +
   `
 local selected, offset, target = tonumber(ARGV[2]), tonumber(ARGV[3]), ARGV[4]
-local size = selected == 0 and 8 or 25
+local size = selected == 0 and ${sampleSize} or ${pageSize}
 local function record(id, detail, state)
   local key = base .. id
   if redis.call("TYPE", key).ok ~= "hash" or redis.call("HEXISTS", key, "name") == 0 then return nil end

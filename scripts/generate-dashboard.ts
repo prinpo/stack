@@ -6,8 +6,9 @@ const root = resolve(import.meta.dir, "..");
 const directory = resolve(root, "src/cli/jobs-dashboard");
 const outdir = resolve(root, "src/generated");
 await Bun.build({
-  entrypoints: [resolve(directory, "dashboard.tsx")],
+  entrypoints: [resolve(directory, "main.tsx")],
   outdir,
+  naming: "dashboard.js",
   target: "browser",
   minify: true,
   define: { "process.env.NODE_ENV": JSON.stringify("production") },

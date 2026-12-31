@@ -4,6 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { expect, test } from "vite-plus/test";
 
 import { createTestDirectory } from "./test-utils/directory";
+import { freePort } from "./test-utils/port";
 
 const schema = "# @defaultSensitive=true\n# @redact=false @preventLeaks=false\n# ---\n";
 
@@ -79,6 +80,67 @@ await startServer(async () => { console.log("APPLICATION_IMPORTED"); throw new E
     expect(result.stderr).toContain("PORT");
   },
 );
+
+test.each(["profile file", "Varlock snapshot"])(
+  "production startup fails before loading the app on a busy port with mode from a %s",
+  async (source) => {
+    const injected = source === "Varlock snapshot";
+    const result = await runtime(
+      injected
+        ? { "env/server/.env.start": schema + "# @public @dynamic\nNODE_ENV=production\n" }
+        : {
+            "env/server/.env": "NODE_ENV=production\n",
+            "drizzle.config.ts": 'throw new Error("MIGRATION_CONFIG_LOADED");',
+            "migrations/0001_init/migration.sql": "SELECT 1;",
+          },
+      `import { startServer, listenLoopback } from "@prinpo/stack/server";
+using occupied = listenLoopback({port: 0, fetch: () => new Response()});
+process.env.PORT = String(occupied.port);
+try {
+  await startServer(async () => { throw new Error("APPLICATION_IMPORTED"); }, {env:{client:false}});
+} catch (error) {
+  console.log("RESULT=" + JSON.stringify([error.code, process.env.PORT === String(occupied.port)]));
+}`,
+      injected ? "env/server/.env.start" : undefined,
+    );
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    expect(result.stdout).toContain('RESULT=["EADDRINUSE",true]');
+    expect(result.stdout).not.toContain("Using port");
+  },
+);
+
+test("startup skips consecutive occupied ports before resolving server values and importing the app", async () => {
+  const result = await runtime(
+    {
+      "config/.env.schema": schema + "# @public @dynamic\nENDPOINT=http://127.0.0.1:${PORT}\n",
+      "app.ts": `import { ENV } from "@prinpo/stack/env";
+import { Elysia } from "@prinpo/stack/server";
+const startup = [ENV.PORT, process.env.PORT, ENV.APP_ORIGIN, ENV.ENDPOINT];
+export const app = new Elysia().get("/startup", () => startup);`,
+    },
+    `import { startServer, listenLoopback } from "@prinpo/stack/server";
+import { readServerConnection } from "@prinpo/stack/env/server";
+const fetch = () => new Response("taken");
+using first = listenLoopback({port: 0, fetch});
+using second = listenLoopback({port: first.port, fetch});
+await Bun.write("config/.env", "PORT=" + first.port);
+const {port} = await readServerConnection({server:"config"});
+const app = await startServer(() => import("./app"), {env:{server:"config",client:false}});
+try {
+  const actual = app.server.port;
+  const snapshot = await (await globalThis.fetch(new URL("/startup", app.server.url))).json();
+  console.log("RESULT=" + JSON.stringify({requested:first.port,port,second:second.port,actual,snapshot}));
+} finally { await app.stop(); }`,
+  );
+  expect(result.status, result.stdout + result.stderr).toBe(0);
+  const line = result.stdout.split("\n").find((line) => line.startsWith("RESULT="));
+  const { requested, port, second, actual, snapshot } = JSON.parse(line?.slice(7) ?? "null");
+  expect(port).toBe(requested);
+  expect(second).toBeGreaterThan(requested);
+  expect(actual).toBeGreaterThan(second);
+  const origin = "http://127.0.0.1:" + actual;
+  expect(snapshot).toEqual([actual, String(actual), origin, origin]);
+});
 
 test("standard startup keeps independent schemas, initializes before app imports, and derives delivery automatically", async () => {
   const result = await runtime(
@@ -180,7 +242,7 @@ try {
 test("missing HTML head fails startup before opening a listener", async () => {
   const result = await runtime(
     {
-      "env/server/.env": "NODE_ENV=production\n",
+      "env/server/.env": `NODE_ENV=production\nPORT=${await freePort()}\n`,
       "dist/client/index.html": "<html><body>Application</body></html>",
       "app.ts":
         'import { Elysia } from "@prinpo/stack/server"; export const app = new Elysia(); app.listen = () => { throw new Error("LISTENER_STARTED"); };',

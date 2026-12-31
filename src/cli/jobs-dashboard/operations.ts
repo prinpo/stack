@@ -1,4 +1,4 @@
-import type { Snapshot } from "./inspect";
+import type { State } from "./server/queries";
 
 export const operations = [
   "pause",
@@ -10,9 +10,11 @@ export const operations = [
   "clone",
 ] as const;
 export type Operation = (typeof operations)[number];
-export type SelectedJob = NonNullable<Snapshot["job"]>;
 
-export function available(job: SelectedJob, payloads: boolean): Operation[] {
+export function available(
+  job: { state: State | "unknown"; held: boolean },
+  canWriteInput: boolean,
+): Operation[] {
   const result: Operation[] = [];
   if (job.state === "unknown") return result;
   const waiting = job.state === "wait" || job.state === "prioritized";
@@ -23,7 +25,7 @@ export function available(job: SelectedJob, payloads: boolean): Operation[] {
     if (waiting || delayed) result.push("pause");
     if (delayed) result.push("promote", "reschedule");
   }
-  if (payloads && job.payload?.inputVersion) {
+  if (canWriteInput) {
     if (waiting || delayed || job.state === "failed" || job.state === "paused") result.push("edit");
     result.push("clone");
   }
