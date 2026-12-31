@@ -10,13 +10,12 @@ export function duration(value: number, name: string, allowZero = false) {
 export function shutdownDeadline(
   host: string,
   timeoutMs: number,
-  status: number,
-  phase: () => string,
+  shutdown: { status: number; phase: string },
 ) {
   const budget = Math.min(2_147_483_647, timeoutMs);
-  process.exitCode = status;
+  process.exitCode = shutdown.status;
   return setTimeout(() => {
-    console.error(`${host} shutdown timed out after ${budget} ms (${phase()})`);
-    process.exit(process.exitCode === 1 ? 1 : status);
+    console.error(`${host} shutdown timed out after ${budget} ms (${shutdown.phase})`);
+    process.exit(process.exitCode === 1 ? 1 : shutdown.status);
   }, budget);
 }

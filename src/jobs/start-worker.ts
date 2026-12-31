@@ -24,6 +24,7 @@ export async function startJobsWorker<const Q extends QueueDefinitions>(
     );
   let host: Awaited<typeof loading> | undefined;
   let closing: Promise<void> | undefined;
+  let stopping: Promise<void> | undefined;
   const close = () =>
     (closing ??= (async () => {
       try {
@@ -36,15 +37,16 @@ export async function startJobsWorker<const Q extends QueueDefinitions>(
   const stop = (status: number) => {
     if (closing) return;
     const budget = (host?.shutdownTimeoutMs ?? 30_000) + jobsCleanupTimeoutMs;
-    let phase = "worker drain and cleanup";
-    const deadline = shutdownDeadline("Jobs worker", budget, status, () => phase);
-    void close()
+    const progress = { status, phase: "worker drain and cleanup" };
+    const deadline = shutdownDeadline("Jobs worker", budget, progress);
+    stopping = close()
       .catch((error) => {
-        console.error(error);
+        progress.status = 1;
         process.exitCode = 1;
+        console.error(error);
       })
       .finally(() => {
-        phase = "waiting for process exit";
+        progress.phase = "waiting for process exit";
         deadline.unref();
         // A dead consumer must release its supervisor even with other live handles.
         if (status === 1) process.exit(1);
@@ -60,9 +62,12 @@ export async function startJobsWorker<const Q extends QueueDefinitions>(
     if (closing || check) await close();
     return Object.assign({}, host, { close });
   } catch (error) {
-    const interrupted = !!closing;
+    if (stopping && host) {
+      // The signal handler owns cleanup errors during interrupted setup.
+      await stopping;
+      return Object.assign({}, host, { close });
+    }
     await close();
-    if (interrupted && host) return Object.assign({}, host, { close });
     throw error;
   }
 }

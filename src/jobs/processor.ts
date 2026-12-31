@@ -79,9 +79,14 @@ export async function processDefinedJob(
 }
 
 /** Each consuming host owns the resources opened by its loaders. */
-export async function openQueue(queue: QueueDefinition, resources: AsyncDisposableStack) {
+export async function openQueue(
+  queue: QueueDefinition,
+  resources: AsyncDisposableStack,
+  signal?: AbortSignal,
+) {
   const jobs: Record<string, AnyJob> = Object.create(null);
   for (const [name, job] of Object.entries(queue.jobs)) {
+    signal?.throwIfAborted();
     const handler = "handler" in job ? job.handler : await job.load(resources);
     if (typeof handler !== "function")
       throw new TypeError(`Job '${name}' requires a handler function`);
