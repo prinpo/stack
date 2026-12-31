@@ -38,10 +38,10 @@ export async function startServer<App extends AnyElysia>(
     stopping.abort(status);
     // A short HTTP budget must never preempt Kit's process-group escalation.
     // Once the loader returns, the acquired app determines its own budget.
-    let phase = "waiting for application startup";
+    const progress = { status, phase: "waiting for application startup" };
     let deadline = application
       ? undefined
-      : shutdownDeadline("HTTP", 30_000 + jobsCleanupTimeoutMs, status, () => phase);
+      : shutdownDeadline("HTTP", 30_000 + jobsCleanupTimeoutMs, progress);
     console.error(chalkStderr.red("Stopping..."));
     try {
       const app = await acquired.promise;
@@ -49,32 +49,30 @@ export async function startServer<App extends AnyElysia>(
       clearTimeout(deadline);
       const grace = applicationJobsShutdownTimeout(app);
       const budget = grace === undefined ? shutdownTimeoutMs : grace + jobsCleanupTimeoutMs;
-      phase = "draining requests";
-      deadline = shutdownDeadline("HTTP", budget, status, () => phase);
-      try {
-        await app.server?.stop(false);
-      } finally {
+      deadline = shutdownDeadline("HTTP", budget, progress);
+      const attempt = async (phase: string, action: () => unknown) => {
+        progress.phase = phase;
         try {
-          phase = "closing Jobs producer";
-          await closeApplicationJobs(app);
-        } finally {
-          phase = "application cleanup";
-          if (onStop) await onStop(status, app);
-          else if (app.server) await app.stop();
+          await action();
+        } catch (error) {
+          // A later cleanup step may hang, so record each failure immediately.
+          progress.status = 1;
+          process.exitCode = 1;
+          console.error(error);
         }
-      }
-    } catch (error) {
-      console.error(error);
-      process.exitCode = 1;
-      // A failed custom action must not leave the HTTP listener running.
-      try {
-        phase = "stopping HTTP listener";
-        if (application?.server) await application.stop();
-      } catch {
-        /* Preserve the original shutdown failure. */
-      }
+      };
+      await attempt("draining requests", () => app.server?.stop(false));
+      await attempt("closing Jobs producer", () => closeApplicationJobs(app));
+      await attempt("application cleanup", async () => {
+        if (onStop) await onStop(status, app);
+        else if (app.server) await app.stop();
+      });
+      // A failed shutdown step must not leave the HTTP listener running.
+      if (progress.status === 1 && app.server)
+        await attempt("stopping HTTP listener", () => app.stop());
     } finally {
-      phase = "waiting for process exit";
+      if (progress.status === 1) process.exitCode = 1;
+      progress.phase = "waiting for process exit";
       deadline?.unref();
       removeSignals();
       // Release the managed process group as soon as application cleanup completes.

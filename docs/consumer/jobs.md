@@ -242,7 +242,7 @@ Standard signal shutdown, managed development termination, and server-environmen
 
 `startJobsWorker` supervises every consuming queue, including after native pause and resume. If a BullMQ worker’s `run()` rejects or returns unexpectedly, Stack writes the runtime name, queue alias and queue name to stderr and calls the configured `onError` with the failure. The original rejection is available as `error.cause`. This diagnostic remains active with `logging: false`. The first failure starts bounded shutdown of the entire worker host. After cleanup or at the deadline, it exits with status 1 so the supervisor can restart it.
 
-A Redis `error` event alone still goes through `onError` and allows reconnection. Failed job attempts retain their retry policy. Native pause, `runtime.close()`, signal shutdown and `stack worker --check` do not trigger the failure path. Use `runtime.close()` to stop the host cleanly. Closing an individual native consumer can end its loop while the host still expects to process that queue.
+A Redis `error` event alone still goes through `onError` and allows reconnection. If the callback throws or rejects, Stack reports the callback error to stderr and continues processing. Failed job attempts retain their retry policy. Native pause, `runtime.close()`, signal shutdown and `stack worker --check` do not trigger the failure path. Use `runtime.close()` to stop the host cleanly. Closing an individual native consumer can end its loop while the host still expects to process that queue.
 
 ## Local infrastructure and scope
 
@@ -253,6 +253,8 @@ Bulk helpers, schedulers, typed flows, browser submission/subscriptions, and ric
 ## Shared job context
 
 Use `defineJobContext` once to provide application dependencies. Import the returned job-definition helper into each job that uses this context. Stack runs setup once for the worker host, shares its value across those jobs and queues, and awaits registered cleanup on graceful shutdown. The HTTP producer skips setup. The second handler argument combines these dependencies with an attempt-specific `logger` supplied by Stack.
+
+Register cleanup as soon as you acquire each resource. If the host stops during setup, Stack starts disposing registered resources in reverse order, even while a loader is pending. An asynchronous acquisition can finish after shutdown. In that case, check `resources.disposed` and close the newly acquired resource directly before returning from setup.
 
 ```ts
 // src/server/jobs/context.ts

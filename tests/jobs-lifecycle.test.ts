@@ -3,6 +3,7 @@ import { once } from "node:events";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { join, resolve } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 
 import { createTestDirectory } from "./test-utils/directory";
@@ -259,8 +260,65 @@ function runHost(source: string) {
   );
 }
 
-test("HTTP shutdown with Jobs retains the producer grace period and cleanup allowance", () => {
+test.each(["stalled", "delayed"])("worker cleanup owns resources during %s startup", (setup) => {
   const result = runHost(`
+    import { startJobsWorker, defineJobContext, defineQueue, z } from "@prinpo/stack/jobs";
+    const job = { input: z.string(), handler: job => job.data };
+    const first = defineJobContext(resources => {
+      resources.defer(() => console.log("first closed"));
+      return {};
+    })(job);
+    const second = defineJobContext(async resources => {
+      resources.defer(async () => {
+        await Bun.sleep(20);
+        console.log("second closed");
+        if (${JSON.stringify(setup)} === "delayed") throw new Error("context cleanup failed");
+      });
+      process.kill(process.pid, "SIGTERM");
+      await Bun.sleep(${setup === "stalled" ? 10000 : 100});
+      return {};
+    })(job);
+    const third = defineJobContext(() => { console.log("late setup"); return {}; })(job);
+    const queues = { work: defineQueue(crypto.randomUUID(), { jobs: {first, second, third} }) };
+    await startJobsWorker(async () => ({ jobs: { queues, connection, shutdownTimeoutMs: 0 } }));
+  `);
+  expect(result.stdout.trim().split("\n"), result.stderr).toEqual([
+    "second closed",
+    "first closed",
+  ]);
+  expect(result.status, result.stderr).toBe(setup === "stalled" ? 143 : 1);
+  if (setup === "delayed")
+    expect(
+      stripVTControlCharacters(result.stderr).match(/error: context cleanup failed/g),
+    ).toHaveLength(1);
+});
+
+test("a rejecting infrastructure reporter cannot stop consumption", () => {
+  const result = runHost(`
+    import { startJobsWorker, defineJob, defineQueue, z } from "@prinpo/stack/jobs";
+    const echo = defineJob({ input:z.string(), handler:job=>job.data });
+    const queues = { work:defineQueue(crypto.randomUUID(), { jobs:{echo} }) };
+    const runtime = await startJobsWorker(async () => ({jobs:{
+      queues, connection, logging:false,
+      onError: async error => { throw new Error("reporter failed for " + error.message); }
+    }}));
+    const {queue, worker} = runtime.native("work");
+    queue.emit("error", new Error("queue"));
+    worker.emit("error", new Error("worker"));
+    console.log(await runtime.client.work.run.echo("processed", {timeoutMs:1000}));
+    runtime.native("work").events.emit("error", new Error("events"));
+    await runtime.close();
+  `);
+  expect(result.status, result.stderr).toBe(0);
+  expect(result.stdout.trim()).toBe("processed");
+  for (const resource of ["queue", "worker", "events"])
+    expect(result.stderr).toContain("reporter failed for " + resource);
+});
+
+test.each(["success", "failure"])(
+  "HTTP shutdown retains the Jobs budget and producer close %s",
+  (outcome) => {
+    const result = runHost(`
     import {Elysia, startServer} from "@prinpo/stack/server";
     import {jobsPlugin} from "@prinpo/stack/jobs/elysia";
     import {createJobs, defineQueue} from "@prinpo/stack/jobs";
@@ -268,11 +326,17 @@ test("HTTP shutdown with Jobs retains the producer grace period and cleanup allo
     process.env.PORT = String(probe.port);
     await probe.stop();
     const jobs = createJobs({connection, queues:{work:defineQueue(crypto.randomUUID(),{jobs:{}})}, shutdownTimeoutMs:50});
+    const close = jobs.close;
+    let closing;
+    jobs.close = () => closing ??= close().then(() => {
+      if (${JSON.stringify(outcome)} === "failure") throw new Error("producer cleanup failed");
+    });
     const app = new Elysia().use(jobsPlugin(jobs));
     await startServer(async()=>({app}), {
       env:{client:false}, shutdownTimeoutMs:0,
       onStop:async(status,app)=>{
         await app.stop();
+        process.exitCode = 0;
         await Bun.sleep(100);
         console.log("cleanup",status);
         await new Promise(()=>{});
@@ -280,10 +344,12 @@ test("HTTP shutdown with Jobs retains the producer grace period and cleanup allo
     });
     process.kill(process.pid,"SIGTERM");
   `);
-  expect(result.status, result.stderr).toBe(143);
-  expect(result.stdout).toContain("cleanup 143");
-  expect(result.stderr).toContain("HTTP shutdown timed out after 2550 ms");
-});
+    expect(result.status, result.stderr).toBe(outcome === "success" ? 143 : 1);
+    if (outcome === "failure") expect(result.stderr).toContain("producer cleanup failed");
+    expect(result.stdout).toContain("cleanup 143");
+    expect(result.stderr).toContain("HTTP shutdown timed out after 2550 ms");
+  },
+);
 
 test("a signal during application loading waits for the acquired Jobs cleanup budget", () => {
   const result = runHost(`
