@@ -3,6 +3,7 @@ import { once } from "node:events";
 import {
   chmod,
   cp,
+  lstat,
   mkdir,
   mkdtemp,
   readFile,
@@ -1006,6 +1007,45 @@ test("successful builds summarize the enabled area with measured artifact size, 
   expect(result.stdout).toMatch(/Total\s+\d+(?:\.\d+)? B\s+\d+(?:\.\d+)? (?:ms|s)/);
 });
 
+test("build packages only the local modules and assets loaded by the HTTP and worker entries", async () => {
+  const cwd = await project({
+    "src/server/index.ts": `if (process.env.NODE_ENV === "production") await import("./lazy");
+      else await import("./dev");
+      console.log((await import("../shared")).value);`,
+    "src/server/dev.ts": "throw new Error()",
+    "src/server/lazy.ts": "export const unused = true;",
+    "src/shared.ts": 'export { value } from "../outside";',
+    "outside.ts": 'export const value = "shared";',
+    "src/server/worker.ts":
+      'import text from "./data.txt" with { type: "text" }; console.log(text);',
+    "src/server/data.txt": "worker asset",
+    "src/server/unused.ts": "throw new Error()",
+    "src/server/index.test.ts": "throw new Error()",
+    "src/components/button.tsx": "export const Button = () => null;",
+    "src/public/logo.svg": "<svg/>",
+  });
+  const result = run(cwd, ["build"]);
+  expect(result.status, result.stderr).toBe(0);
+  expect((await readdir(join(cwd, "dist/server/src"), { recursive: true })).sort()).toEqual([
+    "server",
+    "server/data.txt",
+    "server/index.ts",
+    "server/lazy.ts",
+    "server/worker.ts",
+    "shared.ts",
+  ]);
+  await rm(join(cwd, "src"), { recursive: true });
+  await rm(join(cwd, "outside.ts"));
+  for (const [command, output] of [
+    ["start", "shared"],
+    ["worker", "worker asset"],
+  ]) {
+    const started = run(cwd, [command]);
+    expect(started.status, started.stderr).toBe(0);
+    expect(started.stdout).toContain(output);
+  }
+});
+
 test("worker-only project detection and invalid processor build diagnostics", async () => {
   const cwd = await project({ "src/server/worker.ts": "console.log('worker-only')" });
   const doctor = run(cwd, ["doctor", "--json"]);
@@ -1098,6 +1138,7 @@ test("standalone build runs after relocation with workspace dependencies and no 
     "apps/api/env/server/.env.schema":
       "# @generateTsTypes(path=../../src/env-gen/server.ts, exposeEnv=local, icons=false)\n# ---\n# @dynamic @optional\nPRIVATE_TOKEN=\n",
     "apps/api/env/server/.env.production": "PRIVATE_TOKEN=private",
+    "apps/api/src/unused.ts": "throw new Error()",
     "packages/lib/package.json":
       '{"name":"lib","exports":"./runtime/index.ts","peerDependencies":{"helper":"*"}}',
     "packages/lib/runtime/index.ts": 'export {value} from "helper"',
@@ -1117,6 +1158,14 @@ test("standalone build runs after relocation with workspace dependencies and no 
   await rm(root, { recursive: true, force: true });
   await expect(readFile(join(target, "node_modules/lib/runtime/.env.local"))).rejects.toThrow();
   await expect(readFile(join(target, "env/server/.env.production"))).rejects.toThrow();
+  for (const path of [
+    "src",
+    "dist/server/src/unused.ts",
+    "node_modules/@prinpo/stack/node_modules/@tanstack/router-plugin",
+    "node_modules/@prinpo/stack/node_modules/drizzle-kit",
+  ]) {
+    await expect(lstat(join(target, path))).rejects.toMatchObject({ code: "ENOENT" });
+  }
   const result = spawnSync("bun", ["run", "start"], {
     cwd: target,
     encoding: "utf8",
@@ -1124,6 +1173,34 @@ test("standalone build runs after relocation with workspace dependencies and no 
   });
   expect(result.status, result.stderr).toBe(0);
   expect(result.stdout).toContain("relocated production https://relocated.example");
+}, 60000);
+
+test("standalone keeps managed migrations and tools declared by the application", async () => {
+  const cwd = await project({
+    "package.json": JSON.stringify({
+      dependencies: { "@prinpo/stack": version, "@babel/parser": dependencies["@babel/parser"] },
+    }),
+    "drizzle.config.ts": `import { defineConfig } from "@prinpo/stack/database";
+      export default defineConfig({ dialect: "sqlite", dbCredentials: { url: "sqlite://app.sqlite" } });`,
+    "migrations/20261105000000_initial/migration.sql": "CREATE TABLE messages (id INTEGER);",
+    "src/server/index.ts": `import { startServer } from "@prinpo/stack/server";
+      import { Database } from "bun:sqlite";
+      import { parse } from "@babel/parser";
+      await startServer(async () => {
+        parse("const value = 1");
+        new Database("app.sqlite").query("SELECT id FROM messages").all();
+        console.log("migration verified");
+        process.exit(0);
+      });`,
+  });
+  const build = run(cwd, ["build", "--standalone"]);
+  expect(build.status, build.stderr).toBe(0);
+  const target = await mkdtemp(join(tmpdir(), "stack-migrations-"));
+  directories.push(target);
+  await cp(join(cwd, "dist/standalone"), target, { recursive: true, verbatimSymlinks: true });
+  const result = run(target, ["start"], {}, join(target, "node_modules/.bin/stack"));
+  expect(result.status, result.stderr).toBe(0);
+  expect(result.stdout).toContain("migration verified");
 }, 60000);
 
 test("workspace doctor reports conflicting listeners while skipping excluded apps and resolvers", async () => {
