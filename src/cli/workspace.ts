@@ -10,6 +10,7 @@ export interface Manifest {
   devDependencies?: Record<string, string>;
   peerDependenciesMeta?: Record<string, { optional?: boolean }>;
   exports?: unknown;
+  imports?: unknown;
   main?: string;
   module?: string;
   files?: string[];

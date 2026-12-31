@@ -251,7 +251,7 @@ bunx --no-install stack --version
 
 For these commands, `--env` takes precedence over inherited `APP_ENV`, then the default in the table applies. The profile selects runtime files for both the app and worker. Browser values compiled into the build keep their build-time values.
 
-Use `stack build --standalone` to include a [relocatable Bun deployment](production.md#standalone-directory) in `dist/standalone/`. Ordinary builds also clear a previous standalone directory.
+Use `stack build --standalone` to include a [relocatable Bun deployment](production.md#standalone-directory) in `dist/standalone/`. Use `stack build --standalone-full` for custom loaders that need all Stack runtime dependencies. The summary reports deployment bytes separately from browser assets. Ordinary builds also clear a previous standalone directory.
 
 ### Local build preview
 

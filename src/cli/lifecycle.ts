@@ -33,14 +33,13 @@ import {
 } from "./project";
 import { buildRuntime, runtimeInputs } from "./runtime-build";
 import { runLifecycleScript } from "./scripts";
-import { packageStandalone } from "./standalone";
 import { runBun, spawnBun, stop } from "./tools";
 import { type Member, dependenciesOf, localDependencies } from "./workspace";
 
 function lifecycleCommand(
   name: string,
   description: string,
-  action: (env: NodeJS.ProcessEnv, standalone: boolean) => Promise<void>,
+  action: (env: NodeJS.ProcessEnv, standalone: false | "auto" | "full") => Promise<void>,
 ) {
   const mode = name === "dev" ? "development" : "production";
   const defaultProfile = name === "preview" ? "development" : mode;
@@ -48,6 +47,10 @@ function lifecycleCommand(
     meta: { name, description },
     args: {
       ...(name === "build" && {
+        "standalone-full": {
+          type: "boolean" as const,
+          description: "Package a standalone directory with all Stack runtime dependencies",
+        },
         standalone: {
           type: "boolean" as const,
           description: "Package a relocatable Bun runtime in dist/standalone",
@@ -66,12 +69,12 @@ function lifecycleCommand(
       const { values, rest } = takeOptions(
         rawArgs,
         ["env"],
-        name === "build" ? ["standalone"] : [],
+        name === "build" ? ["standalone", "standalone-full"] : [],
       );
       if (rest.length) throw new Error(`Unexpected arguments: ${rest.join(" ")}`);
       await action(
         environment(typeof values.env === "string" ? values.env : undefined, mode, defaultProfile),
-        !!values.standalone,
+        values["standalone-full"] ? "full" : values.standalone ? "auto" : false,
       );
     },
   });
@@ -104,13 +107,20 @@ export const build = lifecycleCommand(
       return;
     }
     const app = capabilities(config);
-    const results: BuildResult[] = [];
+    const outputsBuilt: Omit<BuildResult, "bytes">[] = [];
     await Promise.all(
       [outputs.client, outputs.server, "dist/database"].map((path) =>
         rm(path, { recursive: true, force: true }),
       ),
     );
+    const databaseStarted = performance.now();
     const database = await buildDatabase(env, config.database);
+    if (database)
+      outputsBuilt.push({
+        area: "database",
+        directory: "dist/database",
+        milliseconds: performance.now() - databaseStarted,
+      });
     if (app.frontend) {
       const frontendStarted = performance.now();
       heading("frontend", "Building browser assets");
@@ -127,11 +137,10 @@ export const build = lifecycleCommand(
         "frontend",
       );
       const milliseconds = performance.now() - frontendStarted;
-      results.push({
+      outputsBuilt.push({
         area: "frontend",
         directory: outputs.client,
         milliseconds,
-        bytes: await outputSize(outputs.client),
       });
     }
     const { worker } = app;
@@ -142,11 +151,10 @@ export const build = lifecycleCommand(
       if (!database) await loadStaticEnv(serverEnvPaths(), { values: env, profile: env.APP_ENV });
       await buildRuntime(app.backend, worker);
       const milliseconds = performance.now() - backendStarted;
-      results.push({
+      outputsBuilt.push({
         area,
         directory: outputs.server,
         milliseconds,
-        bytes: await outputSize(outputs.server),
       });
     }
     const postStatus = await runLifecycleScript(config.scripts?.build?.post, "build post", env);
@@ -165,17 +173,30 @@ export const build = lifecycleCommand(
           scripts: { start: config.scripts?.start, worker: config.scripts?.worker },
         },
       }) + "\n";
+    const results = await Promise.all(
+      outputsBuilt.map(async (result) => ({
+        ...result,
+        bytes: await outputSize(result.directory),
+      })),
+    );
+    let deployment: number | undefined;
     if (standalone) {
-      heading("backend", "Packaging standalone runtime in dist/standalone");
+      heading("standalone", "Packaging Bun runtime in dist/standalone");
       try {
-        packageStandalone(manifest, !!database);
+        const { packageStandalone } = await import("./standalone");
+        await packageStandalone(manifest, {
+          migrations: !!database,
+          full: standalone === "full",
+          startupScripts: !!(config.scripts?.start?.pre || config.scripts?.worker?.pre),
+        });
+        deployment = await outputSize("dist/standalone");
       } catch (error) {
         await rm("dist/standalone", { recursive: true, force: true });
         throw error;
       }
     }
     await writeFile(outputs.manifest, manifest);
-    buildSummary(results, performance.now() - started, env.APP_ENV ?? "production");
+    buildSummary(results, performance.now() - started, env.APP_ENV ?? "production", deployment);
   },
 );
 

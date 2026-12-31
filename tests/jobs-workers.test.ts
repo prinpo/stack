@@ -8,7 +8,8 @@ import {
 } from "@prinpo/stack/jobs";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 
@@ -200,9 +201,11 @@ test.each(["start", "worker"] as const)(
   "%s artifacts preserve processor imports without application source",
   async (command) => {
     const cwd = await createTestDirectory("jobs-build");
+    const deployed = await mkdtemp(join(tmpdir(), "stack-processor-"));
     const cli = new URL("../src/cli/main.ts", import.meta.url).pathname;
     try {
       const files: Record<string, string> = {
+        "package.json": JSON.stringify({ dependencies: { "@prinpo/stack": "*" } }),
         "tsconfig.base.json": JSON.stringify({
           compilerOptions: { baseUrl: "src", paths: { "@app/*": ["server/*"] } },
         }),
@@ -217,23 +220,23 @@ test.each(["start", "worker"] as const)(
         await mkdir(join(cwd, path, ".."), { recursive: true });
         await writeFile(join(cwd, path), content);
       }
-      const built = spawnSync("bun", ["--no-env-file", cli, "build"], {
+      const built = spawnSync("bun", ["--no-env-file", cli, "build", "--standalone"], {
         cwd,
         encoding: "utf8",
         timeout: 20_000,
       });
       expect(built.status, built.stdout + built.stderr).toBe(0);
-      await rm(join(cwd, "src"), { recursive: true });
-      await rm(join(cwd, "tsconfig.base.json"));
-      await rm(join(cwd, "tsconfig.json"));
-      const started = spawnSync("bun", ["--no-env-file", cli, command], {
-        cwd,
+      await cp(join(cwd, "dist/standalone"), deployed, { recursive: true, verbatimSymlinks: true });
+      await rm(cwd, { recursive: true, force: true });
+      const started = spawnSync("bun", ["run", command], {
+        cwd: deployed,
         encoding: "utf8",
         timeout: 10_000,
       });
       expect(started.status, started.stdout + started.stderr + started.error?.message).toBe(0);
       expect(JSON.parse(started.stdout.trim().split("\n").at(-1)!)).toEqual({ text: "hello" });
     } finally {
+      await rm(deployed, { recursive: true, force: true });
       await rm(cwd, { recursive: true, force: true });
     }
   },

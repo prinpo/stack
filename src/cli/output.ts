@@ -8,6 +8,8 @@ import { version } from "../../package.json";
 const areas = {
   frontend: { title: "Frontend", tone: "cyan" },
   backend: { title: "Backend", tone: "magenta" },
+  database: { title: "Database", tone: "blue" },
+  standalone: { title: "Standalone", tone: "green" },
   worker: { title: "Worker", tone: "yellow" },
 } as const;
 export type Area = keyof typeof areas;
@@ -76,7 +78,12 @@ function duration(milliseconds: number) {
     : `${(milliseconds / 1000).toFixed(2)} s`;
 }
 
-export function buildSummary(results: BuildResult[], milliseconds: number, profile: string) {
+export function buildSummary(
+  results: BuildResult[],
+  milliseconds: number,
+  profile: string,
+  deployment?: number,
+) {
   console.log(
     `\n${color.green.bold("✓ Build complete")} ${color.dim(`· Stack v${version} · ${profile}`)}\n`,
   );
@@ -89,5 +96,15 @@ export function buildSummary(results: BuildResult[], milliseconds: number, profi
   console.log(
     `  ${color.bold("Total".padEnd(10))}${size(results.reduce((total, result) => total + result.bytes, 0)).padEnd(13)}${duration(milliseconds)}`,
   );
-  console.log(color.dim("\n  Uncompressed output; external dependencies excluded.\n"));
+  if (deployment !== undefined)
+    console.log(
+      `\n  ${color.bold("Standalone")}  ${size(deployment)} (${deployment} bytes)  ${color.dim("dist/standalone")}`,
+    );
+  console.log(
+    color.dim(
+      deployment === undefined
+        ? "\n  Uncompressed output; external dependencies excluded.\n"
+        : "\n  Standalone includes the outputs above and installed runtime dependencies. Uncompressed files, excluding symlinks.\n",
+    ),
+  );
 }
