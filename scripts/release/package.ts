@@ -146,10 +146,31 @@ if (await response.text() !== "packed" || isStructuredApiError(null)) throw new 
       'import { createRootRoute } from "@prinpo/stack/react"; export const Route = createRootRoute();',
     );
     command([cli, "build"], consumer, env);
+    // Exercise both the Node config bundle and Bun's source plugins outside the workspace.
+    await writeFile(
+      join(consumer, "src/denied.ts"),
+      'new URL("./index.html", import.meta.url); export * from "@prinpo/stack/server";',
+    );
+    command(
+      [
+        "node",
+        "--input-type=module",
+        "-e",
+        `
+      import {build} from "vite";
+      import {rejects} from "node:assert/strict";
+      await rejects(build({logLevel:"silent", build:{write:false, rolldownOptions:{input:"src/denied.ts"}}}),
+        /Server-only import in browser code: @prinpo\\/stack\\/server/);
+    `,
+      ],
+      consumer,
+      env,
+    );
     await writeFile(
       join(consumer, "dev-probe.ts"),
       `
 import {createServer} from "vite";
+import {rejects} from "node:assert/strict";
 const server=await createServer({server:{host:"127.0.0.1",port:0,strictPort:false},optimizeDeps:{force:true}});
 try {
   await server.listen();
@@ -158,6 +179,8 @@ try {
   const early=await server.transformRequest("/@fs"+process.cwd()+"/node_modules/@prinpo/stack/src/react.tsx");
   if(!early)throw new Error("Missing cold-start Stack mounting helper");
   if(!early.code.includes("@tanstack_react-router.js"))throw new Error("Cold start serves unoptimized Router and its CommonJS useSyncExternalStoreWithSelector dependency");
+  await rejects(server.transformRequest("/denied.ts"), /Server-only import in browser code: @prinpo\\/stack\\/server/);
+  await rejects(server.transformRequest("/@fs"+process.cwd()+"/node_modules/@prinpo/stack/src/server.ts"), /Server-only import/);
   const origin=server.resolvedUrls.local[0];
   await fetch(new URL("/",origin));
   const entry=await (await fetch(new URL("/main.tsx",origin))).text();
@@ -179,6 +202,7 @@ try {
     );
     command(["bun", "--no-env-file", "dev-probe.ts"], consumer, env);
     await rm(join(consumer, "dev-probe.ts"));
+    await rm(join(consumer, "src/denied.ts"));
     await readFile(join(consumer, "dist/client/index.html"));
     command([join(consumer, "node_modules/.bin/tsc"), "--noEmit"], consumer, env);
     await validateDatabaseConsumer(consumer, cli, env);

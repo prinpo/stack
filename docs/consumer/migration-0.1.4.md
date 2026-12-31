@@ -14,6 +14,10 @@ related:
 
 Update `@prinpo/stack` to `0.1.5` in the app's dependencies or workspace catalog and run `bun install`.
 
+## Check browser imports
+
+The Vite preset now [rejects server runtime imports](frontend.md#browser-import-protection) in development and production. Run a build to check lazy routes too. Move browser-shared schemas and constants out of `src/server/` and `*.server.*`. Split mixed re-exports, use `import type` for the Eden contract and import generated public configuration from the client schema.
+
 ## Check runtime files
 
 Server builds now copy only the local files Bun loads from HTTP and worker entries. If your app reads templates, files or modules by path, [package those files explicitly](production.md#build-contract). Standalone builds also drop the root `src` symlink. Update paths relative to the working directory to use `dist/server/src` for packaged modules and `dist/client` for public assets. Test the standalone directory outside your checkout.

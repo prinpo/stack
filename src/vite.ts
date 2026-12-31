@@ -13,6 +13,7 @@ import { apiPrefix, escapeRegExp } from "./api-prefix";
 import { browserLogPlugin } from "./browser-log/vite";
 import { readServerConnection } from "./env/server";
 import { varlockVitePlugin } from "./env/vite";
+import { importProtection } from "./import-protection";
 import { viteProjectRoot } from "./project-layout";
 import { routerGenerator } from "./router-generator";
 
@@ -39,6 +40,7 @@ export function stack(options: StackOptions = {}): PluginOption[] {
     ...options.router,
   };
   const context = createRouterPluginContext();
+  const protect = () => importProtection(() => profile, api?.serverEnv);
   return [
     {
       name: "prinpo:source-root",
@@ -54,7 +56,12 @@ export function stack(options: StackOptions = {}): PluginOption[] {
           options.router?.generatedRouteTree ?? "src/routeTree.gen.ts",
         );
         router.tmpDir = resolve(projectRoot, options.router?.tmpDir ?? ".tanstack/tmp");
+        const workerPlugins = config.worker?.plugins;
         return {
+          // Vite builds web workers with a separate plugin list.
+          worker: {
+            plugins: () => [protect(), ...(workerPlugins?.() ?? [])],
+          },
           root: resolve(projectRoot, "src"),
           cacheDir: resolve(projectRoot, config.cacheDir ?? "node_modules/.vite"),
           publicDir:
@@ -68,6 +75,7 @@ export function stack(options: StackOptions = {}): PluginOption[] {
         };
       },
     },
+    protect(),
     varlockVitePlugin({ profile: () => profile, rootDir: () => projectRoot, optional: true }),
     routerGenerator(router, context),
     tanStackRouterCodeSplitter(router, context),
