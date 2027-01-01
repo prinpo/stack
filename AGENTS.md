@@ -9,6 +9,7 @@ Stack source, package tests and installed consumer guides live under `packages/s
 - During edits, run `bun --bun vp test run <file>` with optional `-t '<name>'`.
 - Before handoff, run `bun run test`, `bun --bun vp check` and affected integration or smoke tests. For subprocesses, fixtures, migrations or packaging, consult the [test inventory](docs/research/test-workflow.md#where-to-look-when-selecting-tests).
 - For example changes, run `bun run example:check`. If the example build changes, also run `bun run stack build`.
+- For site or static rendering changes, run `bun run site:check` with Chromium. For dashboard changes, run `bun run dashboard:build` before CLI tests and verify the [service archive and image](packages/workers-dashboard/README.md).
 
 ## Task-specific guidance
 

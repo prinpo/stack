@@ -20,6 +20,7 @@
     "dashboard:build": "bun --no-env-file packages/stack/scripts/generate-dashboard.ts",
     "database:exports": "bun --no-env-file packages/stack/scripts/generate-database-exports.ts",
     "example:check": "cd examples/fullstack && bun --bun vp check",
+    "site:check": "bun --no-env-file scripts/check-site.ts",
     "research:varlock": "bun --no-env-file scripts/probe-varlock.ts",
     "stack": "cd examples/fullstack && bun run stack"
   },

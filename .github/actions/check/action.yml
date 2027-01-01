@@ -12,6 +12,9 @@ runs:
       run: bun run initializer:check
     - shell: bash
       working-directory: ${{ inputs.directory }}
+      run: bun run stack doctor --workspace
+    - shell: bash
+      working-directory: ${{ inputs.directory }}
       run: bun run database:exports --check
     - shell: bash
       working-directory: ${{ inputs.directory }}

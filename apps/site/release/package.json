@@ -1,0 +1,6 @@
+{
+  "private": true,
+  "dependencies": {
+    "@prinpo/stack": "0.2.0"
+  }
+}

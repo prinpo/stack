@@ -14,7 +14,7 @@ See the [consumer guides](packages/stack/docs/consumer/README.md), [capability m
 
 ## Work on Stack
 
-The private workspace root owns the Bun lockfile, hoisted installation, Vite+ commands and release tooling. [Stack](packages/stack/) owns the published source, CLI, generated assets, package tests and installed guides. The [workers dashboard](packages/workers-dashboard/README.md) shares its UI with the CLI and ships a read-only service for native BullMQ and Stack queues through npm and Docker. The [full-stack example](examples/fullstack/README.md) runs against the linked package and uses Docker Compose for Redis.
+The private workspace root owns the Bun lockfile, hoisted installation, Vite+ commands and release tooling. [Stack](packages/stack/) owns the published source, CLI, generated assets, package tests and installed guides. The [site](apps/site/README.md) builds the landing page and documentation with Stack’s [static generation API](packages/stack/docs/consumer/static-pages.md). The [workers dashboard](packages/workers-dashboard/README.md) shares its UI with the CLI and ships a read-only service for native BullMQ and Stack queues through npm and Docker. The [full-stack example](examples/fullstack/README.md) runs against the linked package and uses Docker Compose for Redis.
 
 ```sh
 bun install --frozen-lockfile

@@ -38,3 +38,21 @@ jobs:
           bun run archive "$version"
           docker build --build-arg VERSION="$version" -t "prinpo/workers-dashboard:$version" .
           bun run validate "$version"
+  site:
+    name: Site, static pages and hydration
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      VARLOCK_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Require Chromium and verify Router hydration
+        run: |
+          echo "CHROMIUM_PATH=$(command -v google-chrome)" >> "$GITHUB_ENV"
+          test -x "$(command -v google-chrome)"
+          CHROMIUM_PATH="$(command -v google-chrome)" bun --bun vp test run packages/stack/tests/static-generation.test.ts
+      - name: Crawl and exercise both editions
+        run: bun run site:check
