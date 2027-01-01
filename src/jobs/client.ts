@@ -22,6 +22,8 @@ export function createJobsClient<Q extends QueueDefinitions>({
             },
           });
           queues.set(alias, {
+            health: (options?: { timeoutMs?: number }) =>
+              dispatchJob(name, alias, "health", undefined, [options]),
             inspect: new Proxy({}, named("inspect")),
             add: new Proxy({}, named("add")),
             run: new Proxy({}, named("run")),

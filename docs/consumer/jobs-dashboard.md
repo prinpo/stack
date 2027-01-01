@@ -1,11 +1,11 @@
 ---
 title: Jobs dashboard
-description: Start a private Jobs dashboard, inspect BullMQ queues and worker connections, and manage individual jobs.
+description: Start a private Jobs dashboard, inspect BullMQ queues and worker heartbeats, and manage individual jobs.
 type: workflow
 topics: [jobs, dashboard, queues, workers, redis, observability, production]
 related:
   title: Related
-  links: [jobs.md, cli.md, logger.md, env.md, production.md]
+  links: [jobs.md, readiness.md, cli.md, logger.md, env.md, production.md]
 ---
 
 # Jobs dashboard
@@ -27,6 +27,35 @@ bunx --no-install stack jobs dashboard --registry ./src/background/registry.ts
 ```
 
 **Only import trusted, side-effect-free definitions.** The CLI evaluates local application modules and the server schema, including any configured providers. Keep initialization in `defineJobContext` or the worker entry. During inspection Stack blocks server and frontend startup, production migrations, worker startup, Jobs runtimes and its default BullMQ connection factory. This cannot sandbox arbitrary top-level application code, custom drivers or unrelated network calls. Never supply the worker or server entry. The CLI starts no Compose services, lifecycle scripts, migrations, worker handlers or job consumers. Restart after editing definitions or changing configuration.
+
+## Read queue status
+
+For a one-time production snapshot, use the same trusted registry without opening the dashboard.
+
+```sh
+bunx --no-install stack jobs status --json
+bunx --no-install stack jobs status --registry ./src/background/registry.ts --env staging --json
+bunx --no-install stack jobs status --entry queues --json
+```
+
+The default source paths match the dashboard. Use `--entry` for a [declared built registry](readiness.md#run-deployment-preflight) or `--registry` with its exact path under `dist/server`. The command loads server settings with `NODE_ENV=production`. The profile comes from `--env`, then `APP_ENV`, then `production`. It uses the registry's own Redis URL or host and port, including credentials, database and TLS settings. The dashboard override and dashboard session flags do not apply. Use a read-only account on a secure network. The command does not create queues, run handlers, update schedules or consume jobs.
+
+A successful read exits 0 and prints `{ ok: true, queues: [...] }` in JSON mode. Each queue includes its public `alias`, `name` and the following fields. A failed read exits 1 with `ok: false` and an `error` code. The overall deadline defaults to 10 seconds, including module loading. Override it with `--timeout-ms`.
+
+| Field                             | Meaning                                                                                                               |
+| --------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `latencyMs`                       | Time to read queue metrics after connecting, excluding worker discovery.                                              |
+| `workers`                         | Number of Stack workers with a live heartbeat. Zero means none observed. `null` means discovery was unavailable.      |
+| `backlog`, `paused`               | Waiting, prioritized and paused job count combined, and the queue-wide pause flag.                                    |
+| `counts`                          | Separate `waiting`, `active`, `paused`, `prioritized`, `delayed`, `waitingChildren`, `completed` and `failed` counts. |
+| `waitingAgeMs`                    | Age of the next ordinary waiting job, or `null` when unavailable.                                                     |
+| `lastCompletedAt`, `lastFailedAt` | Latest retained completion and failure in Unix milliseconds. Either can be `null` after removal or when empty.        |
+
+These observations can change between reads. No job IDs, payloads, worker details or connection strings appear in the report. The command uses `LLEN`, `LRANGE`, `HEXISTS`, `HGET`, `ZCARD`, `ZRANGE` and `ZSCORE` for up to 100 queues. Worker counts additionally use `EVAL_RO`, `TIME` and `ZCOUNT` in the selected database and queue prefix.
+
+From a running [Jobs client](jobs.md), call `await jobs.utilities.health({ timeoutMs: 1000 })`. For an existing native BullMQ queue, import `queueHealth` from `@prinpo/stack/jobs` and call `await queueHealth(queue)`. Both return the metrics above with `ok: true`, or `{ ok: false, error: "timeout" | "unavailable" }`. The default deadline is 2,000 ms. These APIs use the application's existing BullMQ script permissions plus `TIME` and `ZCOUNT`. If discovery is denied, the worker count is `null` and the other queue metrics stay available.
+
+Only consuming Stack workers publish heartbeats. Startup checks, `stack worker --check`, native BullMQ workers and older releases do not register. During a [rolling upgrade](upgrades/0.2.0.md#roll-out-and-verify) the count can be lower than the number of processes handling jobs. For consumers created with `new Worker(...)`, see [migrating native BullMQ workers](upgrades/0.2.0.md#native-bullmq-workers). Successful reads include idle queues, paused queues and queues with zero workers. Apply your own [readiness](readiness.md) policy. For example, an application that needs immediate processing can require `health.ok && !health.paused && health.workers !== null && health.workers > 0`. Monitor backlog and completion times too. Heartbeats alone cannot confirm job progress.
 
 ## Start with dev or preview
 
@@ -65,7 +94,7 @@ The link survives ordinary code edits. Restart the session after changing the qu
 
 ## Read the overview
 
-The sidebar lists registered queues, worker connections and pending counts. The header shows the selected Redis URI on one line. Scroll the address horizontally to read long hostnames. The CLI masks usernames, passwords and Unix socket paths before sending the URI to the browser. Select a red count to go straight to failed jobs. Pending includes waiting, prioritized and paused jobs. On narrow screens, open the queue menu to see the same list and connection settings. The header switches between system, light and dark themes.
+The sidebar lists registered queues, worker heartbeats and pending counts. The header shows the selected Redis URI on one line. Scroll the address horizontally to read long hostnames. The CLI masks usernames, passwords and Unix socket paths before sending the URI to the browser. Select a red count to go straight to failed jobs. Pending includes waiting, prioritized and paused jobs. On narrow screens, open the queue menu to see the same list and connection settings. The header switches between system, light and dark themes.
 
 **Job activity** groups retained completions and failures over 15 minutes, one hour or 24 hours. Select a legend item to isolate that outcome. Select a point or use **Inspect jobs by interval** and the previous and next buttons to pin a time window. Select its completed or failed count to browse jobs from that interval. Remove the time filter above the table to see that state across all retained jobs.
 
@@ -73,19 +102,25 @@ Success rate uses completed jobs divided by all retained finishes in the period.
 
 **Queue states** shows current totals across all retained jobs, independent of the chart period. The small lines compare up to 30 observations while this tab is open. Each line uses its own scale.
 
+## Inspect deployed schedules
+
+Select **Schedules** to view the first 50 native BullMQ job schedulers in the selected queue's Redis repeat index, ordered by scheduled time. The tab shows the scheduler ID, job name, interval or cron expression, configured time zone, scheduled time in your browser's local zone, iteration and limit where available. A past time can indicate a job awaiting pickup. A worker schedules the next occurrence when it picks up the current job.
+
+This view reads deployed metadata independently of the local definitions. It does not expose scheduler template data or options, even in a payload-enabled session. Keep scheduler IDs and names public. Individual scheduled jobs still follow the session's job payload permissions. IDs over 512 bytes and missing scheduler hashes are skipped. Oversized metadata fields are omitted. If access to the repeat index or its hashes fails, the tab shows unavailable and other views remain usable.
+
 ## Identify a worker
 
-Select **Workers** to see each worker's BullMQ ID, name, service, host, PID, concurrency and uptime. The Redis client ID, connection age and idle time describe the current connection. A reconnect can change that ID and reset connection age while the worker keeps its identity and uptime.
+Select **Workers** for a sample of the 100 most recent heartbeats in the selected queue. The count includes all live reporters, even when the table is truncated. Each heartbeat includes the worker ID, name, service, version, host, PID, start time, concurrency, active attempts and most recent observed completion and failure times. These last two times follow the worker's own events, including failed attempts that can retry. They survive job removal until that worker disappears. Queue-wide timestamps in `jobs status` come from retained jobs.
 
-Set `STACK_WORKER_SERVICE` in the worker process environment to identify replicas of the same service. Stack falls back to `DOCKER_SERVICE_NAME` when the first variable is unset. For example, set `STACK_WORKER_SERVICE: mail-worker` under the worker's Compose `environment`. Stack replaces characters outside `A-Z`, `a-z`, `0-9`, `.`, `_` and `-` with underscores and limits host and service labels to 100 characters.
+Set `STACK_WORKER_SERVICE` to a public service name and `STACK_WORKER_VERSION` to a deployment label such as a short commit ID. The service defaults to `DOCKER_SERVICE_NAME` when available. Worker labels are limited to 100 characters and characters outside `A-Z`, `a-z`, `0-9`, `.`, `_` and `-` become underscores. Anyone with read access to these keys can see this metadata. Job IDs, payloads, results and error messages stay out of heartbeats.
 
-Workers publish this metadata through the existing BullMQ blocking connection's Redis client name on startup and reconnect. There are no heartbeat keys. Use public labels because anyone who can list Redis clients can see them. Older workers or workers unable to set the extended name may show only connection details.
+Stack writes one heartbeat every five seconds per consuming worker and queue, using the existing Redis connection. A local pause or graceful drain withdraws the heartbeat. Resume and reconnect trigger a refresh. A queue-wide pause has its own flag and does not stop worker reporting. A crash or blocked event loop can leave a worker visible for up to 15 seconds after its last renewal. Redis supplies the expiry clock. Worker start and attempt times come from the worker host.
 
-The connection bar covers up to 30 observations in the current tab. Green marks a connection, red marks a missing worker and gray marks unavailable data. The count below the bar excludes unavailable checks. Recently missing workers stay visible with their last observation. Pausing updates or hiding the tab stops automatic sampling. An idle connection can be healthy, and a connected worker can still have a failing handler.
+History covers up to 30 observations in the current tab. Missing observations during an outage, while viewing a different queue or outside the bounded sample cannot establish that a worker stopped. Pausing updates or hiding the tab stops automatic sampling.
 
 ## Inspect a job
 
-1. Select a registered queue. **Workers** shows matching BullMQ connections by Redis database, prefix and queue. **Definitions** shows local job names, input validators, allowed phases and selected defaults after merging queue and job policy. A connected worker can still be unhealthy. Local definitions and concurrency settings may differ from deployed replicas.
+1. Select a registered queue. **Workers** shows Stack heartbeats by Redis database, prefix and queue. **Definitions** shows local job names, input validators, allowed phases and selected defaults after merging queue and job policy. A reporting worker can still have a failing handler. Local definitions and concurrency settings may differ from deployed replicas.
 2. The visible page refreshes every three seconds. Pause freezes automatic updates. Refresh, navigation and exact lookups can still read new data. The selected queue’s counts, rows, details, events and logs are read atomically. Worker connections and counts for other queues are sampled separately.
 3. Filter the current page by name or ID. Select Job, Duration or Enqueued to sort that page. All states samples up to eight jobs from each BullMQ index. Select a count or use the state menu for 25 per page, up to 10,000 per state. Completed and failed jobs are newest first. Other lists follow Redis index order. **Open ID** looks up an exact ID in this queue regardless of filters.
 4. Open a row for timestamps, last attempt duration, starts, attempts made, stalls, delay, priority and the latest reported progress. The table compares attempts made with the configured attempt limit. Starts are independent and can exceed this limit after a stall or manual requeue. A completed job can have progress below 100%. The event timeline shows matching events from the latest 100 **queue-wide** stream entries. A phase can repeat or go backwards. Declared phases describe allowed values, never proof that a step ran. Stream trimming, retention, retries and reused IDs can leave incomplete history.
@@ -163,8 +198,9 @@ Direct remote connections require `rediss://` with certificate verification. Nev
 
 - Use the Jobs Block's Redis 7.2+ layout with plain URL or host/port options, including the correct database. For custom clients, supply a separate observer URL. Redis Cluster and other BullMQ backends are outside this tool's scope.
 - For a read-only session, limit the observer to the relevant queue key patterns, such as `~app:production:utilities:*`. Allow `EVAL_RO`, `TYPE`, `HEXISTS`, `HSTRLEN`, `HGET`, `LLEN`, `LRANGE`, `LPOS`, `ZCARD`, `ZRANGE`, `ZREVRANGE`, `ZSCORE` and `XREVRANGE`, plus connection commands such as `PING` and `SELECT` as needed. Read-only inspection requires no writable scripting or keyspace scans. [Job actions](jobs-dashboard.md#manage-one-job) need additional write and scripting permissions.
-- Allow `ZCOUNT` to chart retained completions and failures and filter jobs on hold. Without it, the chart is unavailable but the other views still work. Each chart uses 30 equal intervals ending at the CLI snapshot time. Cleanup, automatic removal and retries can change past counts. Median and p95 use valid last-attempt durations from the latest 50 retained finishes across both outcomes in the selected range. A missing start time excludes a job from duration calculations.
+- Allow `ZCOUNT` to chart retained completions and failures and filter jobs on hold. Without it, the chart and worker counts are unavailable. Job inspection remains available. Each chart uses 30 equal intervals ending at the CLI snapshot time. Cleanup, automatic removal and retries can change past counts. Median and p95 use valid last-attempt durations from the latest 50 retained finishes across both outcomes in the selected range. A missing start time excludes a job from duration calculations.
 - Waiting age uses the original enqueue time of the job at the tail of the ordinary wait list. This is the next ordinary waiting job, which can differ from the oldest job under LIFO. The age can include prior attempts and delays. It excludes prioritized and paused lists.
-- Worker discovery also uses `INFO clients` and `CLIENT LIST`. Both can reveal server-wide metadata to that Redis account. Omit these privileges when inappropriate. Discovery shows unavailable if access is denied or the server reports over 1,000 connected clients. Other views still work.
+- Worker counts need read access to `<prefix>:<queue>:stack:workers` with `EVAL_RO`, `TIME` and `ZCOUNT`. To inspect identities, also grant access to `<prefix>:<queue>:stack:beats` and allow `ZREVRANGEBYSCORE`, `HSTRLEN` and `HGET`. No observer needs `CLIENT LIST`, `CLIENT INFO`, `INFO` or a keyspace scan. If discovery is unavailable, the rest of the dashboard remains usable.
+- Workers need their ordinary BullMQ permissions, including the default startup version check using `INFO`. Heartbeat scripts use `TIME`, `ZRANGEBYSCORE`, `ZREM`, `HDEL`, `HSET`, `PEXPIRE` and `ZADD` on these two keys. Publication failures go to the worker error reporter and do not stop processing. If writes fail, a reader with working permissions can see zero reporters. Confirm a known worker appears before relying on counts.
 - Each snapshot has a five-second timeout. At most three requests run concurrently. Use a smaller registry for more than 100 queues. Job IDs over 512 bytes are skipped. Exact lookup checks the first 10,000 positions of each list, so deeper jobs can show an unknown state. Job summaries and stored options cap each field at 4 KiB, payload fields at 64 KiB, and BullMQ logs at the last 40 lines of up to 4 KiB each. Oversized values are omitted.
 - If the snapshot is unavailable, check the selected profile, Redis URL, TLS, tunnel, key prefix and read permissions. If a link expires, use the latest full terminal link. Never paste connection secrets into CLI arguments or a browser.

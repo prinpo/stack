@@ -3,10 +3,12 @@ import { Queue, QueueEvents } from "bullmq";
 import { createLogger } from "evlog";
 import { AsyncLocalStorage } from "node:async_hooks";
 
+import type { StartJobsWorkerOptions } from "./start-worker";
 import type {
   CreateJobsOptions,
   JobsClient,
   JobsRuntime,
+  JobsState,
   QueueDefinitions,
   RunOptions,
 } from "./types";
@@ -14,11 +16,13 @@ import type {
 import { assertStartupAllowed } from "../startup-guard";
 import { duration } from "../timeouts";
 import { type CancelWait, awaitCompletion } from "./completion";
-import { JobsTimeoutError, beforeDeadline } from "./deadline";
+import { JobsTimeoutError, beforeDeadline, withCleanupDeadline } from "./deadline";
 import { submissionOptions } from "./definitions";
-import { configuredJobsShutdownTimeout, jobsCleanupTimeoutMs } from "./lifecycle";
+import { queueHealth } from "./health";
+import { configuredJobsShutdownTimeout } from "./lifecycle";
 import { openQueue, processDefinedJob } from "./processor";
 import { type Dispatcher, registerRuntime, unregisterRuntime } from "./registry";
+import { prepareSchedules } from "./schedules";
 import { jobView, progressValue, serializeInput, validateInput } from "./validation";
 import { JobsWorker } from "./worker";
 
@@ -28,19 +32,31 @@ export function createJobs<const Q extends QueueDefinitions>(
   return createRuntime(options, "producer");
 }
 
+type WorkerStartup<Q extends QueueDefinitions> = Pick<
+  StartJobsWorkerOptions<Q>,
+  "preflight" | "setup"
+> & {
+  controller: AbortController;
+  resources: AsyncDisposableStack;
+  /** A process host owns cleanup after a failed start and decides how to exit. */
+  host?: { onCleanupTimeout(budget: number, failures: readonly unknown[]): void };
+};
+
 /** Only the standalone worker entry starts consumers. */
 export function createWorkerRuntime<const Q extends QueueDefinitions>(
   options: CreateJobsOptions<Q>,
   mode: "worker" | "check" = "worker",
   onFailure?: (error: Error) => void,
+  startup?: WorkerStartup<Q>,
 ): JobsRuntime<Q> {
-  return createRuntime(options, mode, onFailure);
+  return createRuntime(options, mode, onFailure, startup);
 }
 
 function createRuntime<Q extends QueueDefinitions>(
   options: CreateJobsOptions<Q>,
   mode: "producer" | "worker" | "check",
   onFailure?: (error: Error) => void,
+  startup?: WorkerStartup<Q>,
 ): JobsRuntime<Q> {
   assertStartupAllowed();
   const names = new Set<string>();
@@ -85,12 +101,13 @@ function createRuntime<Q extends QueueDefinitions>(
   const queues = new Map<string, Queue<unknown, unknown>>();
   const workers: JobsWorker[] = [];
   const events = new Map<string, QueueEvents<unknown>>();
-  const startupCancellation = new AbortController();
+  const lifecycle = startup?.controller ?? new AbortController();
+  const { signal } = lifecycle;
   const attempts = new AsyncLocalStorage<{ active: boolean }>();
-  const resources = new AsyncDisposableStack();
+  const resources = startup?.resources ?? new AsyncDisposableStack();
   const pendingWaits = new Set<CancelWait>();
   const client: Record<string, unknown> = Object.create(null);
-  let state: "idle" | "starting" | "ready" | "closing" | "closed" = "idle";
+  let state: JobsState = "idle";
   let drainingAttempts = false;
   let starting: Promise<void> | undefined;
   let closing: Promise<void> | undefined;
@@ -268,7 +285,9 @@ function createRuntime<Q extends QueueDefinitions>(
         );
       };
     }
-    client[alias] = { add, run, getJob, inspect };
+    const health = async (options?: { timeoutMs?: number }) =>
+      queueHealth(readyQueue(alias), options);
+    client[alias] = { add, run, getJob, inspect, health };
   }
 
   const close = () => {
@@ -276,14 +295,23 @@ function createRuntime<Q extends QueueDefinitions>(
     const wasReady = state === "ready";
     state = "closing";
     drainingAttempts = wasReady;
-    startupCancellation.abort(new Error("Jobs startup was interrupted"));
-
-    closing = (async () => {
-      let force = !wasReady || shutdownTimeoutMs === 0;
-      const deadline = Date.now() + shutdownTimeoutMs;
+    // Publish the close promise before notifying application abort listeners.
+    const done = Promise.withResolvers<void>();
+    closing = done.promise;
+    // Checks connect to Redis but never consume work that needs draining.
+    const grace = wasReady && mode !== "check" ? shutdownTimeoutMs : 0;
+    const failures = new Set<unknown>();
+    const recordFailure = (error: unknown) => {
+      failures.add(error);
+    };
+    const shutdown = async (drainUntil: number) => {
       const draining = Promise.all(workers.map((worker) => worker.drain()));
+      lifecycle.abort(
+        new Error(wasReady ? "Jobs runtime is closing" : "Jobs startup was interrupted"),
+      );
+      let force = grace === 0;
       try {
-        if (!force) await beforeDeadline(draining, deadline, "shutdown");
+        if (!force) await beforeDeadline(draining, drainUntil, "shutdown");
       } catch {
         force = true;
       }
@@ -292,31 +320,30 @@ function createRuntime<Q extends QueueDefinitions>(
       allocationsClosed.abort(new Error("Jobs runtime is closed"));
       unregisterRuntime(options.name ?? "default", dispatch);
       for (const cancel of pendingWaits) cancel(new Error("Jobs runtime is closed"));
-      try {
-        // Active attempts have either persisted their outcome or exhausted the grace period.
-        const results = await Promise.allSettled([
-          ...workers.map((worker) => worker.shutdown(force, deadline)),
-          beforeDeadline(
-            resources.disposeAsync(),
-            deadline + jobsCleanupTimeoutMs,
-            "handler cleanup",
-          ),
-          ...[...queues.values(), ...events.values()].map(async (resource) => {
-            await resource.getBackend().close(true);
-            await resource.close();
-          }),
-        ]);
-        const failures = results
-          .filter((result) => result.status === "rejected")
-          .map((result) => result.reason);
-        if (failures.length) throw new AggregateError(failures, "Jobs cleanup failed");
-      } finally {
+      // Active attempts have either persisted their outcome or exhausted the grace period.
+      const tasks = [
+        ...workers.map((worker) => worker.shutdown(force, recordFailure)),
+        resources.disposeAsync(),
+        ...[...queues.values(), ...events.values()].map(async (resource) => {
+          await resource.getBackend().close(true);
+          await resource.close();
+        }),
+      ];
+      // Capture each failure as it arrives, even if a sibling never settles.
+      await Promise.all(tasks.map((task) => task.catch(recordFailure)));
+      if (failures.size) throw new AggregateError(failures, "Jobs cleanup failed");
+    };
+    void withCleanupDeadline(grace, "cleanup", shutdown, (budget) => {
+      for (const worker of workers) worker.forceStopSandbox();
+      startup?.host?.onCleanupTimeout(budget, [...failures]);
+    })
+      .finally(() => {
         state = "closed";
         queues.clear();
         events.clear();
         workers.splice(0);
-      }
-    })();
+      })
+      .then(done.resolve, done.reject);
     return closing;
   };
 
@@ -326,12 +353,15 @@ function createRuntime<Q extends QueueDefinitions>(
     if (starting) return starting;
     state = "starting";
     starting = (async () => {
+      const deadline = Date.now() + startupTimeout;
+      signal.throwIfAborted();
       const hostQueues: (() => Promise<void>)[] = [];
       const preparations: (() => Promise<void>)[] = [];
       registerRuntime(options.name ?? "default", dispatch);
       for (const [alias, definition] of Object.entries(options.queues)) {
         const queue = new Queue<unknown, unknown>(definition.name, {
           ...definition.options,
+          ...(mode === "check" ? { skipMetasUpdate: true } : {}),
           connection: options.connection,
           prefix: options.prefix,
         });
@@ -416,7 +446,6 @@ function createRuntime<Q extends QueueDefinitions>(
           return (onFailure ?? report)(error);
         };
         workers.push(worker);
-        if (mode === "worker") void worker.identify().catch(() => {});
         if (sandbox)
           preparations.push(async () => {
             try {
@@ -431,35 +460,90 @@ function createRuntime<Q extends QueueDefinitions>(
         else
           hostQueues.push(async () => {
             // Own every registration immediately, even if a later loader stalls.
-            handlers = await openQueue(definition, resources, startupCancellation.signal);
+            handlers = await openQueue(definition, resources, signal);
           });
       }
       preparations.push(async () => {
         for (const open of hostQueues) await open();
       });
+      const changes: (() => Promise<unknown>)[] = [];
+      if (mode !== "producer")
+        preparations.push(async () => {
+          for (const [alias, definition] of Object.entries(options.queues)) {
+            signal.throwIfAborted();
+            changes.push(...(await prepareSchedules(definition, queues.get(alias)!, signal)));
+          }
+        });
       await beforeDeadline(
         Promise.all([
           ...preparations.map((prepare) => prepare()),
           ...[...queues.values(), ...workers].map((resource) => resource.waitUntilReady()),
         ]),
-        Date.now() + startupTimeout,
+        deadline,
         "startup",
-        startupCancellation.signal,
+        signal,
       );
-      if (state !== "starting") throw new Error("Jobs startup was interrupted");
+      const ensureStarting = () => {
+        signal.throwIfAborted();
+        if (Date.now() >= deadline) throw new JobsTimeoutError("startup");
+      };
+      ensureStarting();
+      const context = { signal, resources, check: mode === "check" };
+      if (startup?.preflight) {
+        await beforeDeadline(
+          Promise.try(startup.preflight, context),
+          deadline,
+          "preflight",
+          signal,
+        );
+        ensureStarting();
+      }
+      if (mode === "worker") {
+        if (startup?.setup) {
+          const queue = (alias: keyof Q & string) => {
+            signal.throwIfAborted();
+            const native = queues.get(alias);
+            if (!native) throw new Error(`Unknown queue '${alias}'`);
+            return native;
+          };
+          await beforeDeadline(
+            Promise.try(startup.setup, { ...context, queue }),
+            deadline,
+            "worker setup",
+            signal,
+          );
+          ensureStarting();
+        }
+        for (const apply of changes) {
+          await beforeDeadline(apply(), deadline, "schedule registration", signal);
+          ensureStarting();
+        }
+      }
       state = "ready";
       if (process.env._STACK_LOCAL_SESSION === "1" || mode === "check")
         console.log(
           `Jobs ready: ${mode === "producer" ? "producer only" : Object.keys(options.queues).join(", ")}`,
         );
-      if (mode === "worker") for (const worker of workers) void worker.run();
+      if (mode === "worker") {
+        for (const worker of workers) {
+          signal.throwIfAborted();
+          // Announce only when consumption begins. A check or a blocked setup
+          // has a Redis connection but cannot yet take work.
+          void worker.run();
+          worker.announce(report);
+        }
+      }
     })().catch(async (error) => {
-      await close();
+      if (!startup?.host) await close();
       throw error;
     });
     return starting;
   };
   return {
+    get state() {
+      return state;
+    },
+    signal,
     name: options.name ?? "default",
     client: client as JobsClient<Q>,
     native: (alias: keyof Q & string) => ({

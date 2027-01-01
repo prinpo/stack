@@ -11,7 +11,6 @@
         "@clack/prompts": "1.9.1",
         "@elysia/openapi": "1.4.17",
         "@elysiajs/eden": "1.4.9",
-        "@elysiajs/static": "1.4.12",
         "@evlog/cli": "0.14.0",
         "@rollup/plugin-replace": "6.1.0",
         "@sinclair/typebox": "0.34.52",
@@ -209,8 +208,6 @@
     "@elysia/openapi": ["@elysia/openapi@1.4.17", "", { "peerDependencies": { "@sinclair/typebox": ">= 0.34.0 < 1", "elysia": ">= 1.4.0", "typescript": ">= 5.0.0" } }, "sha512-rmyqxfoQyM6QMsxelt6RMuM8b0I6y33KgGcrm5LKw2xIOVHRFg9EAbxFejZBfyZmVYkY3EazgaPNlEz4HJ3Thg=="],
 
     "@elysiajs/eden": ["@elysiajs/eden@1.4.9", "", { "peerDependencies": { "elysia": ">=1.4.19" } }, "sha512-3CKVD4ycVjB8nCNssfmhnUuq3SzSHkUES3v5PNCFr9LxIrx39/HVRAZ8z2sLxrFqzUs48dCBZaxoZzJ5UUVHDA=="],
-
-    "@elysiajs/static": ["@elysiajs/static@1.4.12", "", { "peerDependencies": { "elysia": ">= 1.4.0" } }, "sha512-u9KnwjG+ZX6lOg95QudHqphBvHv8DiqY3/AYrvEDjTcJ1HH/innCwo/ssAgF2LZ66bKBkt7MrXPk+GZgDC2XZw=="],
 
     "@evlog/cli": ["@evlog/cli@0.14.0", "", { "dependencies": { "@clack/prompts": "^1.9.0", "@evlog/telemetry": "0.4.0", "citty": "^0.2.2", "oxc-parser": "^0.158.0" }, "peerDependencies": { "@evlog/signals": ">=0.2.0", "ai": ">=7.0.130 <8.0.0", "evlog": ">=2.35.1" }, "optionalPeers": ["@evlog/signals", "ai"], "bin": { "evlog": "./bin/evlog.mjs" } }, "sha512-BcW9yASVC7J0FGMyDTMQfUgrjNEqxgNMWLfA2zlFeHHIIwfPWkrspLDT7jCeBJHgPOasXwOTndmYtiowYMKXgQ=="],
 

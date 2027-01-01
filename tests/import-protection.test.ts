@@ -15,13 +15,16 @@ afterEach(async () => {
 
 interface Options {
   serverEnv?: string;
+  serverOnly?: readonly string[];
+  workspaceApp?: boolean;
   preserveSymlinks?: boolean;
   include?: string[];
 }
 
 async function application(files: Record<string, string>, options: Options = {}) {
-  const root = await createTestDirectory("imports");
-  cleanup.push(() => rm(root, { recursive: true, force: true }));
+  const directory = await createTestDirectory("imports");
+  cleanup.push(() => rm(directory, { recursive: true, force: true }));
+  const root = options.workspaceApp ? join(directory, "apps/reports") : directory;
   async function write(path: string, source: string) {
     await mkdir(dirname(join(root, path)), { recursive: true });
     await writeFile(join(root, path), source);
@@ -39,11 +42,12 @@ async function application(files: Record<string, string>, options: Options = {})
     configFile: false as const,
     root,
     plugins: [
-      stack(
-        options.serverEnv
-          ? { api: { serverEnv: options.serverEnv, target: "http://127.0.0.1:3000" } }
-          : {},
-      ),
+      stack({
+        api: options.serverEnv
+          ? { serverEnv: options.serverEnv, target: "http://127.0.0.1:3000" }
+          : undefined,
+        importProtection: { serverOnly: options.serverOnly },
+      }),
     ],
     optimizeDeps: { include: options.include },
     logLevel: "silent" as const,
@@ -107,6 +111,75 @@ test("development rejects a new server re-export on hot update and recovers afte
   await expect
     .poll(async () => server.transformRequest("/shared.ts").then((r) => r?.code, String))
     .toContain("after");
+});
+
+test("custom guards trace aliased re-exports and allow erased contracts and sibling paths", async () => {
+  const app = await application(
+    {
+      "src/main.ts":
+        'import type {Report} from "@/engine/report"; import {value} from "./shared"; console.log(value as Report);',
+      "src/shared.ts":
+        'export type {Report} from "@/engine/report"; export {value} from "./engine-ui";',
+      "src/engine-ui.ts": 'export const value = "public";',
+      "src/engine/report.ts": 'export const value = "SERVER_PRIVATE"; export type Report = string;',
+    },
+    { serverOnly: ["src/engine/**"] },
+  );
+  expect(JSON.stringify(await app.build())).not.toContain("SERVER_PRIVATE");
+  const server = await app.dev();
+  await server.transformRequest("/main.ts");
+  expect((await server.transformRequest("/shared.ts"))?.code).not.toContain("engine/report");
+  await app.write("src/shared.ts", 'export {value} from "@/engine/report";');
+  const trace = "src/main.ts -> src/shared.ts -> src/engine/report.ts";
+  await expect
+    .poll(() => server.transformRequest("/shared.ts").then(() => "", String))
+    .toContain(trace);
+  await expect(app.build()).rejects.toThrow(trace);
+  await expect(server.transformRequest("/engine/report.ts?raw")).rejects.toThrow(
+    "Server-only import",
+  );
+});
+
+test.each(["packages/*/src/private/**", "../../packages/data/src/**/*.secret.ts"])(
+  "workspace globs protect sibling packages using %s",
+  async (pattern) => {
+    const app = await application(
+      {
+        "../../package.json": '{"private":true,"workspaces":["apps/*","packages/*"]}',
+        "package.json": '{"name":"reports"}',
+        "src/main.ts": 'import {token} from "../../../packages/data/src"; console.log(token);',
+        "../../packages/data/src/index.ts": 'export {token} from "./private/key.secret";',
+        "../../packages/data/src/private/key.secret.ts": 'export const token = "SERVER_PRIVATE";',
+      },
+      { workspaceApp: true, serverOnly: [pattern] },
+    );
+    const trace =
+      "src/main.ts -> ../../packages/data/src/index.ts -> ../../packages/data/src/private/key.secret.ts";
+    await expect(app.build()).rejects.toThrow(trace);
+    const server = await app.dev();
+    await server.transformRequest("/main.ts");
+    await expect(
+      server.transformRequest("/@fs" + resolve(app.root, "../../packages/data/src/index.ts")),
+    ).rejects.toThrow(trace);
+  },
+);
+
+test("custom guards apply to browser workers and their dynamic imports", async () => {
+  const app = await application(
+    {
+      "src/main.ts": 'new Worker(new URL("./worker.ts", import.meta.url), {type: "module"});',
+      "src/worker.ts": 'import("@/importer/read").then(postMessage);',
+      "src/importer/read.ts": 'export const token = "SERVER_PRIVATE";',
+    },
+    { serverOnly: ["src/importer/**"] },
+  );
+  const trace = "src/worker.ts -> src/importer/read.ts";
+  await expect(app.build()).rejects.toThrow(trace);
+  const server = await app.dev();
+  await server.transformRequest("/main.ts");
+  await expect(server.transformRequest("/worker.ts?worker_file&type=module")).rejects.toThrow(
+    trace,
+  );
 });
 
 async function workspace(files: Record<string, string>, options?: Options) {
@@ -194,6 +267,30 @@ test("an optimized dependency cannot hide an import of a server Block", async ()
   await expect(server.transformRequest(url!)).rejects.toThrow("@prinpo/stack/jobs/client");
 });
 
+test("a new server-only glob invalidates a previously optimized linked package", async () => {
+  const serverOnly: string[] = [];
+  const app = await workspace(
+    {
+      "packages/shared/src/index.ts": 'export { token } from "./engine/report";',
+      "packages/shared/src/engine/report.ts": 'export const token = "SERVER_PRIVATE";',
+    },
+    { serverOnly, preserveSymlinks: true, include: ["@demo/shared"] },
+  );
+  async function optimized(server: Awaited<ReturnType<typeof app.dev>>) {
+    const entry = await server.transformRequest("/main.ts");
+    const url = entry?.code.match(/from "([^"]+shared[^"]*)"/)?.[1];
+    expect(url).toContain(".vite/deps/");
+    return server.transformRequest(url!);
+  }
+  const first = await app.dev();
+  expect((await optimized(first))?.code).toContain("SERVER_PRIVATE");
+  await closeViteServer(first);
+
+  serverOnly.push("packages/*/src/engine/**");
+  await expect(app.build()).rejects.toThrow("packages/shared/src/engine/report.ts");
+  await expect(optimized(await app.dev())).rejects.toThrow("packages/shared/src/engine/report.ts");
+});
+
 test.each([false, true])(
   "optimized workspace barrels remain protected with preserveSymlinks=%s",
   async (preserveSymlinks) => {
@@ -276,6 +373,11 @@ test.each([
   "node:fs",
   "bun:sqlite",
   "@prinpo/stack/server",
+  "@prinpo/stack/assets",
+  "@prinpo/stack/readiness",
+  "@prinpo/stack/auth/api",
+  "@prinpo/stack/auth/cookies",
+  "@prinpo/stack/auth/social-providers",
   "@prinpo/stack/env/server",
   "@prinpo/stack/database/sqlite-core",
   "@prinpo/stack/auth/plugins",

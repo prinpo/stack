@@ -15,6 +15,23 @@ The root `package.json.version` records the **last stable release**. Stable rele
 
 Nightlies never run on a schedule. Every release request validates a tarball and proceeds to npm publication; there is no prepare-only mode. The UTC date comes from the workflow run's creation time; the final number is GitHub's workflow run number, preserved across job retries. Both channels share a concurrency group, and an active run is never cancelled by a newer request. GitHub may replace an older pending request when several runs queue; check the Actions page before assuming a queued release will execute. Manually pushed tags do not publish.
 
+## Qualify the packed deployment
+
+The shared package validator runs for both the nightly and the final version rebuilt from the selected nightly. It also runs locally with `bun run package:check`. The smoke test uses a nightly-shaped version. A locally packed release candidate can use the same validator without creating an npm channel or publishing anything.
+
+The validator installs the exact tarball into a separate Bun workspace with two linked packages. It checks Vite forwarding for exact paths, wildcard routes, queries and similar paths. It builds four standalone applications, moves the directories out of the workspace, deletes the source and verifies each deployment using its own installed CLI. Runtime checks cover a served browser bundle, a second origin for signup and session lookup against migrated SQLite, and an external SQLite database provisioned by a declared operator reading a private text asset. The PostgreSQL and Redis application always builds and verifies offline. Strict tracing and size limits apply to all four builds. Web and external deployments each have a 24 MB budget. Auth and jobs each have a 55 MB budget.
+
+After preparation, both release channels require a separate read-only deployment job on GitHub-hosted Ubuntu. It checks the preserved tarball against `SHA256SUMS`, exercises it with disposable PostgreSQL and Redis, then builds and tests the example images from the same commit. Publication waits for all checks to pass. The self-hosted runner keeps its Docker socket isolation. After a workflow change, publish a fresh nightly before promoting its commit.
+
+Run the service-backed gate locally on a host with a local Docker daemon.
+
+```sh
+STACK_RELEASE_SERVICES=required bun --bun vp test run tests/package-release.test.ts --maxWorkers=2
+bun --no-env-file scripts/release/container.ts
+```
+
+`STACK_RELEASE_SERVICES` defaults to `auto`. The live worker check runs when Docker can inspect both `postgres:17-alpine` and `redis:8.2-alpine` locally. Otherwise the validator reports the skip. Set `required` to let Docker pull missing images and fail on unavailable services. Set `off` to run only the local workspace checks. The live gate starts fresh containers on random loopback ports with temporary storage, applies the packaged PostgreSQL migration, checks the worker, then submits a Redis job over HTTP and verifies the returned PostgreSQL write. It checks the deployed CLI sees zero worker heartbeats after preflight, one after processing and zero after graceful shutdown. It never uses an existing service URL. The separate [container smoke](consumer/containers.md) exercises the source-linked fullstack example and its size limits.
+
 ## Document consumer upgrades
 
 Compare the candidate with the last stable tag. Add one row in ascending target order to the [upgrade checklist](consumer/upgrades/README.md). Mark releases requiring no action there. Otherwise add `docs/consumer/upgrades/X.Y.Z.md` for the target with the usual YAML metadata, conditional actions and checks. Put pre-start warnings first. Keep installation and final verification in the checklist so readers can skip versions.

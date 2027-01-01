@@ -53,6 +53,8 @@ export interface EdenQueryOptionsArgs<TInput, TOutput> {
   inputForKey?: unknown;
   /** Ordered path-parameter applications for cache identity. */
   pathParams?: EdenQueryKeyPathParam[];
+  /** Canonical cache scope from edenScopeKey. */
+  scopeKey?: string;
   /** Function to fetch data */
   fetch: (input: TInput, signal?: AbortSignal) => Promise<TOutput>;
 }
@@ -191,6 +193,8 @@ export function edenQueryOptions<TInput, TOutput, TError = Error, TData = TOutpu
   input: TInput | SkipToken;
   inputForKey?: unknown;
   pathParams?: EdenQueryKeyPathParam[];
+  /** Canonical cache scope from edenScopeKey. */
+  scopeKey?: string;
   fetch: (input: TInput, signal?: AbortSignal) => Promise<TOutput>;
   opts?: AnyEdenQueryOptionsIn<TOutput, TData, TError>;
 }): AnyEdenQueryOptionsOut<TOutput, TData, TError> {
@@ -202,6 +206,7 @@ export function edenQueryOptions<TInput, TOutput, TError = Error, TData = TOutpu
     path,
     input: inputIsSkipToken ? args.inputForKey : input,
     pathParams: args.pathParams,
+    scopeKey: args.scopeKey,
     type: "query",
   });
 

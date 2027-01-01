@@ -52,6 +52,8 @@ Stack requires Bun. Linux is the tested CLI platform; other operating systems ar
 
 Use the application's installed executable with `bunx --no-install stack`, or from package scripts. See [application configuration](docs/consumer/application-patterns.md) for standalone manifests and [CLI workflows](docs/consumer/cli.md) for diagnostics, logs, schema operations, development, and builds.
 
+For a release, run the [upgrade checks](docs/consumer/upgrades/0.2.0.md), [verify a standalone build](docs/consumer/cli.md#build-reports-and-verification), then test [readiness](docs/consumer/readiness.md) against disposable services. See the [container guide](docs/consumer/containers.md) for separate HTTP, database and worker deployments.
+
 Blocks remain independently composable wherever their underlying libraries allow. Use [headless forms](docs/consumer/forms.md) to share validation between the browser, API and jobs. The [Email Block](docs/consumer/email.md) sends notifications and Auth messages through SMTP, Resend, Postmark, SendGrid or a custom adapter. Applications own product UI, business rules, provider integrations, and deployment infrastructure.
 
 ## Attribution

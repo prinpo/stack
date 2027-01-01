@@ -29,6 +29,9 @@ Use this Block for authentication and organization membership. Stack owns Better
 | Import path                               | Surface                                                                                                                                                                                                     |
 | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `@prinpo/stack/auth`                      | Native `better-auth`, including `betterAuth` and `BetterAuthOptions`; Stack `DevAuthIdentities`, `createAuthHelpers`, `authDelivery`, `sendResetPassword`, `sendVerificationEmail`, `validateAuthDelivery`. |
+| `@prinpo/stack/auth/api`                  | Native `better-auth/api`, including `createAuthEndpoint`, `createAuthMiddleware` and `APIError`.                                                                                                            |
+| `@prinpo/stack/auth/cookies`              | Native `better-auth/cookies`, including `getSessionCookie` and `setSessionCookie`.                                                                                                                          |
+| `@prinpo/stack/auth/social-providers`     | Native `better-auth/social-providers`, including provider factories such as `google`.                                                                                                                       |
 | `@prinpo/stack/auth/client`               | Native `better-auth/client` and Stack `organizationBySlug`.                                                                                                                                                 |
 | `@prinpo/stack/auth/react`                | Native `better-auth/react`, plus `organizationBySlug` and `useOrganizationBySlug`.                                                                                                                          |
 | `@prinpo/stack/auth/client/plugins`       | Native `better-auth/client/plugins`, including inference helpers.                                                                                                                                           |
@@ -38,7 +41,7 @@ Use this Block for authentication and organization membership. Stack owns Better
 | `@prinpo/stack/auth/plugins/email-otp`    | Native email-OTP exports, with Stack's wrapped `emailOTP`.                                                                                                                                                  |
 | `@prinpo/stack/auth/adapters/drizzle`     | Native `@better-auth/drizzle-adapter/relations-v2`, including `drizzleAdapter`.                                                                                                                             |
 
-Only these declared auth subpaths are public. Use the aggregate plugin entries for other native plugins. Consult the [Better Auth 1.7 documentation index](https://better-auth.com/docs/llms.txt) for native options and plugin APIs; choose documentation matching Stack's installed dependency rather than installing a second Better Auth version.
+Use the API, cookie and social provider entries in server plugins. Only these declared auth subpaths are public. Use the aggregate plugin entries for other native plugins. Consult the [Better Auth 1.7 documentation index](https://better-auth.com/docs/llms.txt) for native options and plugin APIs; choose documentation matching Stack's installed dependency rather than installing a second Better Auth version.
 
 ## Configuration and runtime ownership
 
@@ -224,7 +227,7 @@ Use Stack's delivery helpers instead of duplicating console delivery and product
 | --------------------------------------- | ---------------------------------------------------------------------------- |
 | `magicLink({ sendMagicLink })`          | Native magic-link plugin options; sender optional in development.            |
 | `emailOTP({ sendVerificationOTP })`     | Native email-OTP plugin options; sender optional in development.             |
-| `organization({ sendInvitationEmail })` | Native organization options and overloads, with wrapped invitation delivery. |
+| `organization({ sendInvitationEmail })` | Native organization options with wrapped invitation delivery.                |
 | `sendResetPassword(sender?)`            | `emailAndPassword.sendResetPassword`.                                        |
 | `sendVerificationEmail(sender?)`        | `emailVerification.sendVerificationEmail`.                                   |
 | `sendInvitationEmail(sender?)`          | Native invitation callback when composing that callback explicitly.          |
@@ -232,6 +235,8 @@ Use Stack's delivery helpers instead of duplicating console delivery and product
 | `validateAuthDelivery(options)`         | Explicit synchronous validation of configured Stack delivery callbacks.      |
 
 Each callback preserves native arguments and awaits the supplied sender. During development it also logs readable delivery data through `browserLog`, even when a sender such as Mailpit is configured. Full-stack development reaches both the server console and every connected browser; backend-only development logs to the server. URLs print on their own lines, OTPs have a labeled code line, and invitation output includes its ID. Applications choose invitation URLs and acceptance routes.
+
+Invitations are enabled by default. Supply `organization({ sendInvitationEmail })` for production, or set `organization({ invitations: false })` if the app manages membership directly. With invitations disabled, both `auth.api.createInvitation` and `POST /organization/invite-member` under the auth base path reject creation and resends with HTTP 403 and code `INVITATIONS_DISABLED`. Stack skips the invitation sender check. The plugin retains any supplied sender in its options, but blocked requests never invoke it or log a development invitation. Organization creation, membership, teams and the native schema stay available. Previously issued invitations retain their native lifecycle. Cancel pending invitations separately if needed.
 
 Supplying a sender enables transport only; it does not enable an auth method. Sender failures retain native behavior. Console delivery alone does not establish successful email transport. Built applications disable development delivery regardless of runtime mode.
 

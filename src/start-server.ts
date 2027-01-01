@@ -27,15 +27,56 @@ export type StartServerOptions<App extends AnyElysia = AnyElysia> = ServeAppPlug
 
 /** Validate configuration before importing application modules or opening a listener. */
 export async function startServer<App extends AnyElysia>(
-  loadApplication: () => Promise<{ app: App }>,
+  loadApplication: (resources: AsyncDisposableStack) => Promise<{ app: App }>,
   { env, onStop, shutdownTimeoutMs = 30_000, ...options }: StartServerOptions<App> = {},
 ): Promise<App> {
   assertStartupAllowed();
   duration(shutdownTimeoutMs, "shutdownTimeoutMs", true);
   const selected = process.env._SERVE_CLIENT === "0" ? { ...env, client: false as const } : env;
   const acquired = Promise.withResolvers<App | undefined>();
+  const initialized = Promise.withResolvers<void>();
   let application: App | undefined;
+  let startingJobs = false;
+  const resources = new AsyncDisposableStack();
   const stopping = new AbortController();
+  const budget = (app?: App) => {
+    const grace = app && applicationJobsShutdownTimeout(app);
+    return grace === undefined
+      ? shutdownTimeoutMs
+      : Math.min(grace + jobsCleanupTimeoutMs, 2_147_483_647);
+  };
+  const cleanup = async (app: App | undefined, progress: { status: number; phase: string }) => {
+    const status = progress.status;
+    const attempt = async (phase: string, action: () => unknown) => {
+      progress.phase = phase;
+      try {
+        await action();
+      } catch (error) {
+        // A later step may hang, so record each failure immediately.
+        progress.status = 1;
+        if (status !== 1) process.exitCode = 1;
+        console.error(error);
+      }
+    };
+    // Jobs can cancel a pending readiness wait. Other startup hooks may still
+    // use loader resources, so let them settle before unwinding ownership.
+    const cancelJobs = startingJobs;
+    if (app && cancelJobs)
+      await attempt("cancelling Jobs startup", () => closeApplicationJobs(app));
+    progress.phase = "waiting for application startup";
+    await initialized.promise;
+    if (app) {
+      await attempt("draining requests", () => app.server?.stop(false));
+      if (!cancelJobs) await attempt("closing Jobs producer", () => closeApplicationJobs(app));
+      await attempt("application cleanup", async () => {
+        if (onStop) await onStop(status, app);
+        else if (app.server) await app.stop();
+      });
+      if (progress.status === 1 && app.server)
+        await attempt("stopping HTTP listener", () => app.stop());
+    }
+    await attempt("disposing application resources", () => resources.disposeAsync());
+  };
   const shutdown = async (status: number) => {
     if (stopping.signal.aborted) return;
     stopping.abort(status);
@@ -48,33 +89,11 @@ export async function startServer<App extends AnyElysia>(
     console.error(chalkStderr.red("Stopping..."));
     try {
       const app = await acquired.promise;
-      if (!app) return;
       clearTimeout(deadline);
-      const grace = applicationJobsShutdownTimeout(app);
-      const budget = grace === undefined ? shutdownTimeoutMs : grace + jobsCleanupTimeoutMs;
-      deadline = shutdownDeadline("HTTP", budget, progress);
-      const attempt = async (phase: string, action: () => unknown) => {
-        progress.phase = phase;
-        try {
-          await action();
-        } catch (error) {
-          // A later cleanup step may hang, so record each failure immediately.
-          progress.status = 1;
-          process.exitCode = 1;
-          console.error(error);
-        }
-      };
-      await attempt("draining requests", () => app.server?.stop(false));
-      await attempt("closing Jobs producer", () => closeApplicationJobs(app));
-      await attempt("application cleanup", async () => {
-        if (onStop) await onStop(status, app);
-        else if (app.server) await app.stop();
-      });
-      // A failed shutdown step must not leave the HTTP listener running.
-      if (progress.status === 1 && app.server)
-        await attempt("stopping HTTP listener", () => app.stop());
+      deadline = shutdownDeadline("HTTP", budget(app), progress);
+      await cleanup(app, progress);
     } finally {
-      if (progress.status === 1) process.exitCode = 1;
+      process.exitCode = progress.status;
       progress.phase = "waiting for process exit";
       deadline?.unref();
       removeSignals();
@@ -83,11 +102,12 @@ export async function startServer<App extends AnyElysia>(
         process.send?.({ type: "stack:shutdown-complete" }, () => {});
     }
   };
+  let closing: Promise<void> | undefined;
   const interrupt = () => {
-    void shutdown(130);
+    closing ??= shutdown(130);
   };
   const terminate = () => {
-    void shutdown(143);
+    closing ??= shutdown(143);
   };
   const removeSignals = () => {
     process.off("SIGINT", interrupt);
@@ -100,10 +120,12 @@ export async function startServer<App extends AnyElysia>(
     const config = await loadServerEnv(selected);
     if (config.mode === "production") await migrateProductionDatabase(stopping.signal);
     stopping.signal.throwIfAborted();
-    const { app } = await loadApplication();
+    const { app } = await loadApplication(resources);
     application = app;
     acquired.resolve(app);
-    if (stopping.signal.aborted) return app;
+    // Async plugins may already be running even when a signal interrupted the loader.
+    await app.modules;
+    stopping.signal.throwIfAborted();
 
     if (config.mode === "production" && selected?.client !== false) {
       const custom = options.transformIndexHtml;
@@ -121,31 +143,48 @@ export async function startServer<App extends AnyElysia>(
     }
 
     app.onStop(() => {
-      if (!stopping.signal.aborted) removeSignals();
+      if (stopping.signal.aborted) return;
+      // Direct app.stop() invokes native hooks without awaiting their promises.
+      removeSignals();
+      void resources.disposeAsync().catch(console.error);
     });
-    await app.modules;
+    stopping.signal.throwIfAborted();
     await validateApplicationAuth(app);
-    if (stopping.signal.aborted) return app;
+    stopping.signal.throwIfAborted();
+    startingJobs = true;
     await startApplicationJobs(app);
-    if (stopping.signal.aborted) return app;
+    startingJobs = false;
+    stopping.signal.throwIfAborted();
     app.listen({ hostname: config.host, port: config.port, reusePort: false });
+    initialized.resolve();
     console.log(`API listening at ${app.server?.url}`);
     return app;
   } catch (error) {
     acquired.resolve(undefined);
+    initialized.resolve();
     if (stopping.signal.aborted) {
-      if (application) return application;
-      // Kit has finished stopping its process group. A top-level rejection
-      // would replace the original signal status with Bun's generic failure.
-      process.exit(stopping.signal.reason);
+      // Never resume the application entry with an interrupted or closed app.
+      await closing;
+      process.exit(process.exitCode ?? stopping.signal.reason);
     }
-    removeSignals();
-    if (application) {
-      try {
-        await closeApplicationJobs(application);
-      } finally {
-        await onStop?.(1, application);
-      }
+    stopping.abort(1);
+    // Preserve the original startup exception, including when a disposer fails.
+    const progress = { status: 1, phase: "startup cleanup" };
+    const timeout = budget(application);
+    let timer: ReturnType<typeof setTimeout>;
+    try {
+      await Promise.race([
+        cleanup(application, progress),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(() => {
+            console.error(`HTTP startup cleanup timed out after ${timeout} ms (${progress.phase})`);
+            resolve();
+          }, timeout);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer!);
+      removeSignals();
     }
     throw error;
   }

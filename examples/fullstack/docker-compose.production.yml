@@ -5,6 +5,12 @@ x-application: &application
   stop_grace_period: 35s
   environment: &environment
     NODE_ENV: production
+    # The standalone directory carries schemas only. These are demo values for /api/env.
+    SERVER_PUBLIC_STATIC: server-public-static-example-value
+    SERVER_SECRET_STATIC: demo-only-server-secret-static-value
+    SERVER_PUBLIC_DYNAMIC: server-public-dynamic-production
+    SERVER_SECRET_DYNAMIC: demo-only-server-secret-dynamic-production
+    CLIENT_PUBLIC_DYNAMIC: client-public-dynamic-production
     HOST: 0.0.0.0
     JOBS_REDIS_URL: redis://redis:6379
     DATABASE_URL: sqlite:///data/application.sqlite
@@ -15,6 +21,16 @@ x-application: &application
     - application-data:/data
 
 services:
+  # Run explicitly before HTTP when the deployment needs a separate migration job.
+  database:
+    <<: *application
+    profiles: [migrate]
+    image: ${STACK_DATABASE_IMAGE:-stack-example-db:local}
+    build:
+      context: ../..
+      dockerfile: examples/fullstack/Dockerfile
+      target: database
+    restart: "no"
   app:
     <<: *application
     build:

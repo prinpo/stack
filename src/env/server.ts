@@ -233,6 +233,8 @@ export async function loadStaticEnv(
   options: {
     profile?: string;
     publicOnly?: boolean;
+    /** Disable code generation during read-only diagnostics. */
+    generate?: boolean;
     values?: NodeJS.ProcessEnv;
     root?: string;
   } = {},
@@ -255,7 +257,7 @@ export async function loadStaticEnv(
   }
   await graph.resolveEnvValues(keys);
   internal.checkForConfigErrors(graph);
-  await generateEnvFiles(graph);
+  if (options.generate !== false) await generateEnvFiles(graph);
   return graph.getSerializedGraph();
 }
 

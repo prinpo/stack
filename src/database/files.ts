@@ -23,7 +23,9 @@ export function migrationCount(directory: string) {
 
 /** Inspect conventional files only; never evaluate application configuration. */
 export function inspectDatabase(policy?: DatabasePolicy) {
-  const enabled = policy !== "external" && isFile(databaseConfig);
+  const configured = isFile(databaseConfig);
+  const enabled = policy !== "external" && configured;
+  const dev = typeof policy === "object" ? policy.dev : "migrate";
   const count = enabled ? migrationCount(migrationsDirectory) : 0;
   const reason = !enabled
     ? `Missing ${databaseConfig}`
@@ -32,13 +34,15 @@ export function inspectDatabase(policy?: DatabasePolicy) {
       : "No migrations found; production build/start requires an initial committed migration. Run stack db generate.";
   return {
     enabled,
-    dev: enabled ? (typeof policy === "object" ? policy.dev : "migrate") : undefined,
+    configured,
+    ownership: policy === "external" ? "external" : enabled ? "managed" : "none",
+    dev: policy === "external" ? "external" : enabled ? dev : "disabled",
     directory: migrationsDirectory,
     count,
     ready: !enabled || count > 0,
     reason:
       policy === "external"
-        ? `${databaseConfig} disabled (config override: external)`
+        ? "Application owns migrations (config override: external)"
         : `${reason}${policy === "managed" ? " (config override: managed)" : ""}`,
   };
 }

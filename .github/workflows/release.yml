@@ -80,8 +80,36 @@ jobs:
           RELEASE_VERSION: ${{ steps.plan.outputs.version }}
         run: |
           echo "Validated $RELEASE_VERSION. The publish job submits this exact tarball to npm; release-package preserves its checksums and source metadata for recovery." >> "$GITHUB_STEP_SUMMARY"
-  publish:
+  deployment:
+    name: Verify the relocated package and runtime images
     needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.source }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          install: "false"
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-package
+          path: release-package
+      - name: Test the prepared tarball with PostgreSQL and Redis
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          STACK_RELEASE_SERVICES: required
+        run: |
+          (cd release-package && sha256sum --check SHA256SUMS)
+          bun --no-env-file scripts/release/workspace.ts "release-package/prinpo-stack-$RELEASE_VERSION.tgz" "$RELEASE_VERSION"
+      - name: Test nonroot images and size limits
+        run: bun --no-env-file scripts/release/container.ts
+  publish:
+    needs: [prepare, deployment]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

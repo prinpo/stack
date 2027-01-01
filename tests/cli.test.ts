@@ -8,6 +8,7 @@ import {
   mkdtemp,
   readFile,
   readdir,
+  realpath,
   rename,
   rm,
   symlink,
@@ -1402,6 +1403,15 @@ test("standalone build runs after relocation with workspace dependencies and no 
   directories.push(target);
   await cp(join(dir, "dist/standalone"), target, { recursive: true, verbatimSymlinks: true });
   await rm(root, { recursive: true, force: true });
+  const inventory = await Bun.file(join(target, ".stack-inventory.json")).json();
+  expect(inventory.files).toContain("env/server/.env.schema");
+  expect(inventory.files).not.toContain("env/server/.env.production");
+  expect(inventory.files).not.toContainEqual(expect.stringContaining("node_modules/"));
+  const lib = await realpath(join(target, "node_modules/lib"));
+  const helper = await realpath(join(lib, "node_modules/helper"));
+  expect(inventory.workspaces.map((path: string) => join(target, path))).toEqual(
+    [lib, helper].sort(),
+  );
   await expect(readFile(join(target, "node_modules/lib/runtime/.env.local"))).rejects.toThrow();
   await expect(readFile(join(target, "env/server/.env.production"))).rejects.toThrow();
   for (const path of [
@@ -1458,6 +1468,8 @@ test("standalone traces production imports after build scripts and measures the 
     bytes += Bun.file(join(target, file)).size;
   expect(result.stdout).toContain(`(${bytes} bytes)`);
   expect(bytes).toBeLessThan(24_000_000);
+  const inventory = await Bun.file(join(target, ".stack-inventory.json")).json();
+  expect(inventory.files).toContain("dist/server/assets/data.txt");
   expect(result.stdout).toMatch(/Backend\s+20\.\d+ kB/);
   // A package shared with the application keeps even its source and types.
   await lstat(join(target, "node_modules/zod/src/index.ts"));
@@ -1465,6 +1477,120 @@ test("standalone traces production imports after build scripts and measures the 
   expect(launched.status, launched.stderr).toBe(0);
   expect(launched.stdout).toContain("0 function");
 }, 60000);
+
+test("standalone traces entry hooks, extra dependencies and assets without development metadata", async () => {
+  const cwd = await project({
+    "package.json": JSON.stringify({
+      dependencies: { "@prinpo/stack": version },
+      devDependencies: { "@babel/parser": dependencies["@babel/parser"] },
+      patchedDependencies: { "example@1": "patches/example.patch" },
+      devEngines: { packageManager: { name: "bun", version: Bun.version } },
+      scripts: {
+        dev: "stack dev",
+        build: "stack build",
+        check: "bun --bun vp check",
+        fmt: "bun --bun vp fmt",
+        "jobs:dashboard": "stack jobs dashboard",
+        "storage:check": "bun src/operator/storage.ts",
+        prestart: "stack run audit",
+        "prepare:worker": "stack run audit",
+      },
+    }),
+    "stack.config.ts": `export default {
+      standalone: {
+        entries: { "storage:check": "src/operator/storage.ts", audit: "src/operator/audit.ts" },
+        dependencies: ["@babel/parser"],
+        assets: ["prompts/**/*.txt"]
+      },
+      scripts: { start: { pre: "storage:check" }, worker: { pre: "prepare:worker" } }
+    };`,
+    "src/operator/storage.ts":
+      'import { eq } from "@prinpo/stack/database"; console.log("storage", typeof eq);',
+    "src/operator/audit.ts":
+      'import { parse } from "@babel/parser"; console.log("audit", parse("true").type);',
+    "prompts/private/message.txt": "private",
+    "src/server/index.ts": 'console.log("http");',
+    "src/server/worker.ts": 'console.log("worker");',
+  });
+  const build = run(cwd, ["build", "--standalone", "--strict-tracing", "--json"]);
+  expect(build.status, build.stderr).toBe(0);
+  const report = JSON.parse(build.stdout).standalone;
+  expect(report.fallbacks).toEqual([]);
+  expect(report.traceMs).toBeGreaterThan(0);
+  expect(report.copyMs).toBeGreaterThan(0);
+  const target = await mkdtemp(join(tmpdir(), "stack-entries-"));
+  directories.push(target);
+  await cp(join(cwd, "dist/standalone"), target, { recursive: true, verbatimSymlinks: true });
+  const deployment = await Bun.file(join(target, "package.json")).json();
+  for (const key of ["devDependencies", "devEngines", "patchedDependencies"])
+    expect(deployment).not.toHaveProperty(key);
+  expect(deployment.scripts).toEqual({
+    start: "stack start",
+    worker: "stack worker",
+    prestart: "stack run audit",
+    "prepare:worker": "stack run audit",
+  });
+  const inventory = await Bun.file(join(target, ".stack-inventory.json")).json();
+  expect(inventory.files).toEqual(
+    expect.arrayContaining([
+      "dist/manifest.json",
+      "dist/server/src/operator/storage.ts",
+      "dist/server/src/operator/audit.ts",
+      "dist/server/prompts/private/message.txt",
+    ]),
+  );
+  await expect(
+    lstat(join(target, "node_modules/@prinpo/stack/node_modules/better-auth")),
+  ).rejects.toMatchObject({ code: "ENOENT" });
+  for (const [command, output] of [
+    ["start", "audit File\nstorage function\nhttp"],
+    ["worker", "audit File\nworker"],
+  ]) {
+    const launched = spawnSync("bun", ["run", command], {
+      cwd: target,
+      encoding: "utf8",
+      env: cliEnvironment(),
+      timeout: 10000,
+    });
+    expect(launched.status, launched.stderr).toBe(0);
+    expect(launched.stdout).toContain(output);
+  }
+}, 60000);
+
+test("standalone rejects missing startup inputs and reports every opaque hook in strict mode", async () => {
+  const cwd = await project({
+    "src/server/index.ts": "",
+    "src/operator/audit.ts": "",
+    "stack.config.ts": `export default {
+      standalone: { entries: { audit: "src/operator/audit.ts" } },
+      scripts: { start: { pre: "prepare:http" } }
+    };`,
+  });
+  for (const [command, reason] of [
+    ['bun run "./src/operator/storage.ts"', "src/operator/storage.ts"],
+    ["stack run missing", "standalone.entries"],
+    ["stack run audit && echo ok", "postworker"],
+  ]) {
+    await writeFiles(cwd, {
+      "package.json": JSON.stringify({
+        dependencies: { "@prinpo/stack": version },
+        scripts: { "prepare:http": command, postworker: "echo finished" },
+      }),
+    });
+    const result = run(cwd, ["build", "--standalone", "--strict-tracing"]);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("prepare:http");
+    expect(result.stderr).toContain(reason);
+    await expect(lstat(join(cwd, "dist/manifest.json"))).rejects.toMatchObject({ code: "ENOENT" });
+  }
+  await writeFile(
+    join(cwd, "stack.config.ts"),
+    'export default { standalone: { dependencies: ["missing-production-package"] } };',
+  );
+  const missing = run(cwd, ["build", "--standalone"]);
+  expect(missing.status).toBe(1);
+  expect(missing.stderr).toContain("missing-production-package");
+}, 30000);
 
 test.each(["computed", "script", "explicit", "hooks", "alias"])(
   "standalone retains indirect Stack imports with %s loading",
@@ -1524,6 +1650,12 @@ test.each(["computed", "script", "explicit", "hooks", "alias"])(
     await lstat(join(target, "node_modules/@prinpo/stack/node_modules/zod/src/index.ts"));
     if (mode === "computed")
       expect(result.stderr).toContain("keeping all Stack runtime dependencies");
+    if (mode === "script") expect(result.stderr).toContain('startup script "check"');
+    if (mode === "hooks")
+      for (const name of ["prestart", "poststart", "preworker", "postworker"])
+        expect(result.stderr).toContain(`startup script "${name}"`);
+    if (mode === "explicit")
+      expect(result.stderr).not.toContain("keeping all Stack runtime dependencies");
   },
   60000,
 );
@@ -1581,6 +1713,11 @@ test("standalone keeps managed migrations, auth, a worker and application tools 
   const target = await mkdtemp(join(tmpdir(), "stack-migrations-"));
   directories.push(target);
   await cp(join(cwd, "dist/standalone"), target, { recursive: true, verbatimSymlinks: true });
+  const inventory = await Bun.file(join(target, ".stack-inventory.json")).json();
+  expect(inventory.files).toContain("dist/client/index.html");
+  expect(inventory.files).toContain(
+    "dist/database/migrations/20261105000000_initial/migration.sql",
+  );
   const result = run(
     target,
     ["start"],

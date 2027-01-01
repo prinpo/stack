@@ -35,6 +35,7 @@ const snapshot = {
       name: "reports",
       alias: "reports",
       definitions: [],
+      workerCount: 0,
       workers: [],
       concurrency: 1,
       execution: "inline",
@@ -138,13 +139,13 @@ test("unavailable telemetry is distinguished from empty data", async () => {
     Response.json({
       ...snapshot,
       activity: { ...snapshot.activity, buckets: [] },
-      queues: [{ ...snapshot.queues[0], workers: null }],
+      queues: [{ ...snapshot.queues[0], workerCount: null, workers: null }],
     }),
   );
   renderDashboard();
   await screen.findByText("Activity unavailable");
   fireEvent.click(screen.getByRole("button", { name: "Workers unknown" }));
-  expect(await screen.findByText("Worker discovery unavailable")).toBeTruthy();
+  expect(await screen.findByText("Worker heartbeats unavailable")).toBeTruthy();
 });
 
 test("the private fragment is removed and kept only for this tab", () => {
@@ -252,35 +253,42 @@ test("job actions validate edits before submitting and open the new clone by ID"
   });
 });
 
-test("the header shows the masked URI and worker rows stay fixed through missing checks and reconnection", async () => {
+const worker = {
+  name: "processor",
+  active: 3,
+  lastCompletedAt: 39000,
+  lastFailedAt: 35000,
+  ageMs: 200,
+  identity: {
+    id: "worker-id",
+    host: "host-a",
+    pid: 72,
+    service: "billing",
+    version: "0.2.0-rc.1",
+    started: 1000,
+    concurrency: 8,
+  },
+};
+test("worker heartbeats preserve rows and history across missing, unavailable and recovered checks", async () => {
   let step = 0;
-  const worker = {
-    id: "42",
-    name: "processor",
-    age: 40,
-    idle: 0,
-    identity: {
-      id: "worker-id",
-      host: "host-a",
-      pid: 72,
-      service: "billing",
-      started: 1000,
-      concurrency: 8,
-    },
-  };
   const other = {
     ...worker,
     name: "renderer",
-    id: "43",
     identity: { ...worker.identity, id: "second-id", service: "media", pid: 73 },
   };
-  const observations = [[worker, other], [other], null, [other, { ...worker, id: "101" }]];
+  const observations = [[worker, other], [other], null, [other, { ...worker, active: 1 }]];
   vi.stubGlobal("fetch", async () =>
     Response.json({
       ...snapshot,
       redisUri: "rediss://••••:••••@example/4",
       time: [41000, 42000, 45000, 48000][step],
-      queues: [{ ...snapshot.queues[0], workers: observations[step] }],
+      queues: [
+        {
+          ...snapshot.queues[0],
+          workerCount: observations[step]?.length ?? null,
+          workers: observations[step],
+        },
+      ],
     }),
   );
   renderDashboard();
@@ -290,23 +298,92 @@ test("the header shows the masked URI and worker rows stay fixed through missing
   expect(screen.getByText("billing")).toBeTruthy();
   expect(screen.getByText("host-a / 72")).toBeTruthy();
   const row = screen.getByText("worker-id").closest("tr")!;
-  const bar = within(row).getByLabelText("Connected on 1 of 1 observations");
+  expect(within(row).getByText("Version 0.2.0-rc.1")).toBeTruthy();
+  expect(within(row).getByText("3 / 8")).toBeTruthy();
+  expect(within(row).getByText("Uptime 40.0 s")).toBeTruthy();
+  expect(within(row).getByText("Heartbeat 200 ms ago")).toBeTruthy();
+  expect(within(row).getByText("Completed 2.0 s ago")).toBeTruthy();
+  expect(within(row).getByText("Failed 6.0 s ago")).toBeTruthy();
+  const bar = within(row).getByLabelText("Heartbeat seen on 1 of 1 observations");
   expect(bar.children).toHaveLength(30);
   expect(bar.nextElementSibling?.textContent).toBe("1/1 checks");
-  for (const text of ["Last seen 1.0 s ago", "Check unavailable", "#101"]) {
+  for (const text of ["Last seen 1.0 s ago", "Check unavailable", "1 / 8"]) {
     step++;
     fireEvent.click(screen.getByLabelText("Refresh now"));
     await within(row).findByText(text);
     expect(row.previousElementSibling).toBeNull();
     expect(bar.children).toHaveLength(30);
   }
-  expect(bar.getAttribute("aria-label")).toBe("Connected on 2 of 3 observations");
+  expect(bar.getAttribute("aria-label")).toBe("Heartbeat seen on 2 of 3 observations");
   expect([...bar.children].slice(-4).map((el) => el.getAttribute("data-seen"))).toEqual([
     "true",
     "false",
     null,
     "true",
   ]);
+});
+
+test("worker history excludes partial samples and unselected queues, while totals use full counts", async () => {
+  let step = 0;
+  const reports = snapshot.queues[0];
+  const other = { ...worker, identity: { ...worker.identity, id: "newer" } };
+  vi.stubGlobal("fetch", async (url: string) => {
+    const selected = new URL(url).searchParams.get("queue") !== "1";
+    return Response.json({
+      ...snapshot,
+      time: 41000 + step * 500,
+      queues: [
+        {
+          ...reports,
+          workerCount: step === 1 ? 101 : 1,
+          workers: !selected ? null : step === 1 ? [other] : step === 2 ? [] : [worker],
+        },
+        {
+          ...reports,
+          name: "media",
+          alias: "media",
+          workerCount: 7,
+          workers: selected ? null : [],
+          totals: { ...reports.totals, wait: 5 },
+        },
+      ],
+    });
+  });
+  renderDashboard();
+  fireEvent.click(await screen.findByText("1 worker", { selector: "button" }));
+  await screen.findByText("worker-id");
+  const media = screen.getByRole("button", { name: /media.*7 workers.*5 pending/ });
+  step++;
+  fireEvent.click(screen.getByLabelText("Refresh now"));
+  await screen.findByText(/Details available for 1 of 101 workers/);
+  expect(screen.getByText("101 workers", { selector: "button" })).toBeTruthy();
+  expect(screen.getByText("Not sampled")).toBeTruthy();
+  step++;
+  fireEvent.click(screen.getByLabelText("Refresh now"));
+  await waitFor(() => expect(screen.getAllByText("Not sampled")).toHaveLength(2));
+  step++;
+  fireEvent.click(media);
+  await screen.findByRole("heading", { name: "media" });
+  fireEvent.click(screen.getByRole("button", { name: "7 workers" }));
+  await screen.findByText("Worker details unavailable");
+  step++;
+  fireEvent.click(screen.getByRole("button", { name: /reports.*1 worker/ }));
+  await screen.findByRole("heading", { name: "reports" });
+  fireEvent.click(screen.getByRole("button", { name: "1 worker" }));
+  const bar = await screen.findByLabelText("Heartbeat seen on 2 of 2 observations");
+  expect([...bar.children].slice(-5).map((el) => el.getAttribute("data-seen"))).toEqual([
+    "true",
+    null,
+    null,
+    null,
+    "true",
+  ]);
+});
+
+test("zero reporting workers is distinct from an unavailable heartbeat check", async () => {
+  mount();
+  fireEvent.click(await screen.findByRole("tab", { name: "Workers 0" }));
+  expect(await screen.findByText("No recent worker heartbeats")).toBeTruthy();
 });
 
 test("pausing cancels the active refresh and a late response cannot replace the frozen snapshot", async () => {
@@ -383,4 +460,30 @@ test("a successful change refreshes the same job while automatic updates stay pa
     expect.objectContaining({ operation: "pause", id: "requeued" }),
   );
   expect(screen.getByLabelText("Resume automatic updates")).toBeTruthy();
+});
+
+test("schedule tab displays the selected queue's deployed intervals and cron time zones", async () => {
+  vi.stubGlobal("fetch", async () =>
+    Response.json({
+      ...snapshot,
+      schedulers: {
+        total: 2,
+        items: [
+          {
+            id: "daily",
+            name: "export",
+            nextAt: 10000,
+            pattern: "0 2 * * *",
+            timezone: "Europe/Warsaw",
+          },
+          { id: "fast", name: "refresh", nextAt: 20000, every: 500 },
+        ],
+      },
+    }),
+  );
+  renderDashboard();
+  fireEvent.click(await screen.findByRole("tab", { name: /Schedules/ }));
+  expect(await screen.findByText(/export · daily/)).toBeTruthy();
+  expect(screen.getByText(/0 2 \* \* \* · Europe\/Warsaw/)).toBeTruthy();
+  expect(screen.getByText(/Every 500 ms/)).toBeTruthy();
 });

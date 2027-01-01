@@ -1,15 +1,14 @@
 import { Child, ChildPool, DELAY_TIME_1, type Job, type Processor, Worker } from "bullmq";
 import { setTimeout as sleep } from "node:timers/promises";
 
-import { beforeDeadline } from "./deadline";
-import { jobsCleanupTimeoutMs } from "./lifecycle";
-import { workerNameSuffix } from "./worker-identity";
+import { observeWorker } from "./worker-identity";
 
 type PoolOptions = ConstructorParameters<typeof ChildPool>[0];
 
-/** Native pools register children only after initialization. Track bootstrap too. */
+/** BullMQ registers children after init and removes them before they exit. */
 class JobsChildPool extends ChildPool {
-  private initializing = new Set<Child>();
+  // Keep the in-flight hard kill until exit. A deadline can overlap terminate().
+  private readonly owned = new Map<Child, Promise<void> | undefined>();
   private stopped = false;
 
   constructor(private configuration: PoolOptions) {
@@ -24,8 +23,11 @@ class JobsChildPool extends ChildPool {
       return free;
     }
     const child = new Child(this.configuration.mainFile!, processFile, this.configuration);
-    this.initializing.add(child);
-    child.on("exit", () => this.remove(child));
+    this.owned.set(child, undefined);
+    child.once("exit", () => {
+      this.owned.delete(child);
+      this.remove(child);
+    });
     try {
       await child.init();
       if (this.stopped || child.hasProcessExited())
@@ -33,20 +35,25 @@ class JobsChildPool extends ChildPool {
       this.retained[child.pid] = child;
       return child;
     } catch (error) {
-      if (child.childProcess || child.worker) await this.kill(child, "SIGKILL");
+      if (child.childProcess || child.worker) await this.killOwned(child);
+      else this.owned.delete(child);
       throw error;
-    } finally {
-      this.initializing.delete(child);
     }
   }
 
-  async dispose(deadline: number) {
+  async dispose(report: (error: unknown) => void) {
     await Promise.all(
       this.getAllFree().map(async (child) => {
         const done = Promise.withResolvers<void>();
+        let failure: Error | undefined;
         const message = (reply: { cmd?: string; error?: string }) => {
+          if (reply.cmd === "stack:dispose-failed") {
+            failure = new Error(reply.error);
+            report(failure);
+          }
           if (reply.cmd === "stack:disposed") {
-            if (reply.error) done.reject(new Error(reply.error));
+            if (failure) done.reject(failure);
+            else if (reply.error) done.reject(new Error(reply.error));
             else done.resolve();
           }
         };
@@ -54,11 +61,7 @@ class JobsChildPool extends ChildPool {
         child.on("message", message);
         child.once("exit", exited);
         try {
-          await beforeDeadline(
-            Promise.all([child.send({ cmd: "stack:dispose" }), done.promise]),
-            deadline,
-            "processor cleanup",
-          );
+          await Promise.all([child.send({ cmd: "stack:dispose" }), done.promise]);
         } finally {
           child.off("message", message);
           child.off("exit", exited);
@@ -67,19 +70,34 @@ class JobsChildPool extends ChildPool {
     );
   }
 
+  private killOwned(child: Child) {
+    const pending = this.owned.get(child);
+    if (pending || !this.owned.has(child)) return pending;
+    this.remove(child);
+    const killed = child.kill("SIGKILL");
+    this.owned.set(child, killed);
+    return killed;
+  }
+
+  /** Send every kill before the host exits. There is no time left to await exits. */
+  forceStop() {
+    this.stopped = true;
+    for (const child of this.owned.keys()) {
+      if (child.childProcess || child.worker) void this.killOwned(child)?.catch(console.error);
+    }
+  }
+
   async terminate() {
     this.stopped = true;
     await Promise.all(
-      [...this.initializing, ...Object.values(this.retained), ...this.getAllFree()].map(
-        async (child) => {
-          // Child.init awaits argument conversion before spawning. Wait for that
-          // handle (not processor-module initialization) so it cannot spawn later
-          // outside our cleanup. A failed init removes itself from initializing.
-          while (!child.childProcess && !child.worker && this.initializing.has(child))
-            await new Promise((resolve) => setTimeout(resolve, 0));
-          if (child.childProcess || child.worker) await this.kill(child, "SIGKILL");
-        },
-      ),
+      [...this.owned.keys()].map(async (child) => {
+        // Child.init awaits argument conversion before spawning. Wait for that
+        // handle (not processor-module initialization) so it cannot spawn later
+        // outside our cleanup. A failed init releases ownership.
+        while (!child.childProcess && !child.worker && this.owned.has(child))
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        if (child.childProcess || child.worker) await this.killOwned(child);
+      }),
     );
   }
 }
@@ -98,14 +116,14 @@ export class JobsWorker extends Worker<unknown, unknown> {
 
   onRunExit?: (cause?: unknown) => void;
 
-  // Reuse BullMQ's discovery connection. No heartbeat keys or extra timers.
-  async identify() {
-    const client = await this.backend.blockingClient;
-    if (!client) return;
-    const name = this.clientName(workerNameSuffix(this.id, this.concurrency, this.opts.name));
-    const announce = () => void client.clientSetName(name).catch(() => {});
-    client.on("ready", announce);
-    announce();
+  private withdraw?: () => Promise<void>;
+  private removing?: Promise<void>;
+  announce(report: (error: Error) => void) {
+    this.withdraw = observeWorker(this, () => this.attempts, report);
+  }
+
+  private stopReporting() {
+    return (this.removing ??= this.withdraw?.());
   }
 
   override run() {
@@ -116,9 +134,15 @@ export class JobsWorker extends Worker<unknown, unknown> {
     void running
       .then(
         () => {
-          if (!this.isPaused() && !this.isRunning()) return this.onRunExit?.();
+          if (!this.isPaused() && !this.isRunning()) {
+            void this.stopReporting();
+            return this.onRunExit?.();
+          }
         },
-        (cause) => this.onRunExit?.(cause),
+        (cause) => {
+          void this.stopReporting();
+          return this.onRunExit?.(cause);
+        },
       )
       .catch(console.error);
     return running;
@@ -141,6 +165,7 @@ export class JobsWorker extends Worker<unknown, unknown> {
   }
 
   override close(force?: boolean) {
+    void this.stopReporting();
     const closing = super.close(force);
     this.closeDelay.abort();
     return closing;
@@ -182,11 +207,15 @@ export class JobsWorker extends Worker<unknown, unknown> {
   async drain() {
     this.draining = true;
     if (!this.attempts) this.idle.resolve();
-    await this.pause(true);
+    await Promise.all([this.stopReporting(), this.pause(true)]);
     await this.idle.promise;
   }
 
-  async shutdown(force: boolean, deadline: number) {
+  forceStopSandbox() {
+    this.sandboxPool?.forceStop();
+  }
+
+  async shutdown(force: boolean, report: (error: unknown) => void) {
     try {
       if (force) {
         this.forced = true;
@@ -194,10 +223,10 @@ export class JobsWorker extends Worker<unknown, unknown> {
         // Stop interrupted attempts from recording a terminal failure.
         await this.getBackend().close(true);
       }
-      await this.sandboxPool?.dispose(deadline + jobsCleanupTimeoutMs);
+      await this.sandboxPool?.dispose(report);
     } catch (error) {
       force = true;
-      throw error;
+      report(error);
     } finally {
       try {
         if (force) await this.sandboxPool?.terminate();

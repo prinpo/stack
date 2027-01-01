@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { safeAssetPath, safeServerPath } from "../runtime-files";
+
 const composePolicy = z.enum(["managed", "start-only", "external"]);
 const databasePolicy = z.union([
   z.enum(["managed", "external"]),
@@ -7,7 +9,35 @@ const databasePolicy = z.union([
 ]);
 const scriptName = z.string().regex(/\S/, "Expected a package.json script name");
 const commandScripts = z.strictObject({ pre: scriptName.optional(), post: scriptName.optional() });
-const startupScripts = commandScripts.pick({ pre: true });
+const startupScripts = z.strictObject({
+  pre: z.string().regex(/\S/, "Expected a package script or standalone entry name").optional(),
+});
+const entryName = z
+  .string()
+  .regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/, "Invalid standalone entry name");
+const entryPath = z
+  .string()
+  .refine(
+    (path) =>
+      safeServerPath(path) &&
+      !/[*?{}[\]]|\.d\.[cm]?ts$/.test(path) &&
+      /\.(?:[cm]?[jt]s|[jt]sx)$/.test(path),
+    "Expected a safe application-relative JavaScript or TypeScript file",
+  );
+const assetPattern = z
+  .string()
+  .refine(safeAssetPath, "Expected a safe application-relative private asset path or glob");
+const dependencyName = z
+  .string()
+  .regex(
+    /^(?:@[\w-][\w.-]*\/)?[\w-][\w.-]*$/,
+    "Expected a package name without a version or subpath",
+  );
+const standalone = z.strictObject({
+  entries: z.record(entryName, entryPath).optional(),
+  assets: z.array(assetPattern).optional(),
+  dependencies: z.array(dependencyName).optional(),
+});
 const dashboardPolicy = z.union([
   z.boolean(),
   z.strictObject({ actions: z.boolean().optional(), payloads: z.boolean().optional() }),
@@ -15,6 +45,7 @@ const dashboardPolicy = z.union([
 
 const keys = z.array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/)).optional();
 export const stackConfigSchema = z.strictObject({
+  standalone: standalone.optional(),
   devEnv: z.strictObject({ compose: keys, scripts: keys }).optional(),
   compose: z
     .strictObject({ dev: composePolicy.optional(), preview: composePolicy.optional() })

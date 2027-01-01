@@ -16,6 +16,7 @@ import type { EdenMutationKey, EdenQueryKey, EdenQueryKeyPathParam } from "../ke
 import type { EdenOptionsProxy } from "../types/decorators";
 
 import { getMutationKey, getQueryKey } from "../keys/queryKey";
+import { type EdenQueryScope, edenScopeKey } from "../keys/scope";
 import { edenInfiniteQueryOptions } from "../options/infiniteQueryOptions";
 import { edenMutationOptions } from "../options/mutationOptions";
 import { edenQueryOptions } from "../options/queryOptions";
@@ -35,6 +36,8 @@ type MutationMethod = (typeof MUTATION_METHODS)[number];
 
 /** Options for creating the proxy */
 export interface CreateEdenOptionsProxyOptions<TApp extends AnyElysia> {
+  /** Snapshot of the public query cache identity. */
+  scope?: EdenQueryScope;
   /** Eden Treaty client instance */
   client: Treaty.Create<TApp>;
   /**
@@ -256,6 +259,7 @@ function navigateToEdenPath(
 // ============================================================================
 
 interface ProcedureOptions {
+  scopeKey?: string;
   client: unknown;
   paths: string[];
   pathParams: PositionedPathParam[];
@@ -267,10 +271,29 @@ interface ProcedureOptions {
 function createQueryProcedure(opts: ProcedureOptions) {
   const { client, paths, pathParams } = opts;
 
+  // Without a scope in the key, TanStack's subset match would also include
+  // every scoped entry. Keep legacy keys and restrict broad filters instead.
+  function routeFilters(filters: QueryFilters = {}, initialPageParam?: unknown): QueryFilters {
+    if (filters.exact || (opts.scopeKey !== undefined && initialPageParam === undefined)) {
+      return filters;
+    }
+    return {
+      ...filters,
+      predicate(query) {
+        const meta = query.queryKey[1];
+        if (opts.scopeKey === undefined && isRecord(meta) && meta.scope !== undefined) return false;
+        if (initialPageParam !== undefined && !hasExactInitialPageParam(query, initialPageParam))
+          return false;
+        return filters.predicate?.(query) ?? true;
+      },
+    };
+  }
+
   return {
     queryOptions: (input?: unknown, queryOpts?: unknown) => {
       return edenQueryOptions({
         path: paths,
+        scopeKey: opts.scopeKey,
         input: normalizeQueryKeyInput(input),
         pathParams,
         fetch: async (_inputForKey, signal) => {
@@ -316,6 +339,7 @@ function createQueryProcedure(opts: ProcedureOptions) {
       }
       return getQueryKey({
         path: paths,
+        scopeKey: opts.scopeKey,
         input: normalizeQueryKeyInput(input),
         pathParams,
         type: "query",
@@ -327,9 +351,10 @@ function createQueryProcedure(opts: ProcedureOptions) {
       filters?: QueryFilters,
     ): WithRequired<QueryFilters, "queryKey"> => {
       return {
-        ...filters,
+        ...routeFilters(filters),
         queryKey: getQueryKey({
           path: paths,
+          scopeKey: opts.scopeKey,
           input: normalizeQueryKeyInput(input),
           pathParams,
           type: filters?.exact === true ? "query" : "any",
@@ -349,6 +374,7 @@ function createQueryProcedure(opts: ProcedureOptions) {
 
       return edenInfiniteQueryOptions({
         path: paths,
+        scopeKey: opts.scopeKey,
         input: normalizeQueryKeyInput(input),
         pathParams,
         initialPageParam: initialCursor,
@@ -400,6 +426,7 @@ function createQueryProcedure(opts: ProcedureOptions) {
       }
       return getQueryKey({
         path: paths,
+        scopeKey: opts.scopeKey,
         input: normalizeQueryKeyInput(input),
         pathParams,
         type: "infinite",
@@ -414,19 +441,12 @@ function createQueryProcedure(opts: ProcedureOptions) {
       const { initialCursor, ...queryFilters } = filters ?? {};
       const hasInitialCursor = Object.hasOwn(filters ?? {}, "initialCursor");
       const expectedInitialPageParam = initialCursor ?? null;
-      const compareInitialPageParam = hasInitialCursor && filters?.exact !== true;
 
       return {
-        ...queryFilters,
-        ...(compareInitialPageParam
-          ? {
-              predicate: (query) =>
-                hasExactInitialPageParam(query, expectedInitialPageParam) &&
-                (queryFilters.predicate?.(query) ?? true),
-            }
-          : {}),
+        ...routeFilters(queryFilters, hasInitialCursor ? expectedInitialPageParam : undefined),
         queryKey: getQueryKey({
           path: paths,
+          scopeKey: opts.scopeKey,
           input: normalizeQueryKeyInput(input),
           pathParams,
           type: "infinite",
@@ -532,7 +552,7 @@ const HOST_PROBES = new Set(["toJSON", "$$typeof"]);
  * else extends the path.
  */
 function resolveChild<TApp extends AnyElysia>(
-  opts: CreateEdenOptionsProxyOptions<TApp>,
+  opts: ProxyState<TApp>,
   paths: string[],
   pathParams: PositionedPathParam[],
   prop: string,
@@ -544,6 +564,7 @@ function resolveChild<TApp extends AnyElysia>(
     return createProcedureProxy(
       createQueryProcedure({
         client,
+        scopeKey: opts.scopeKey,
         paths: nextPaths,
         pathParams: [...pathParams],
       }),
@@ -567,7 +588,7 @@ function resolveChild<TApp extends AnyElysia>(
     );
   }
 
-  return createEdenOptionsProxy(opts, [...paths, prop], [...pathParams]);
+  return createPathProxy(opts, [...paths, prop], [...pathParams]);
 }
 
 /**
@@ -578,7 +599,7 @@ function resolveChild<TApp extends AnyElysia>(
  */
 function createProcedureProxy<TApp extends AnyElysia>(
   procedure: Record<string, unknown>,
-  opts: CreateEdenOptionsProxyOptions<TApp>,
+  opts: ProxyState<TApp>,
   paths: string[],
   pathParams: PositionedPathParam[],
 ) {
@@ -587,6 +608,10 @@ function createProcedureProxy<TApp extends AnyElysia>(
   // used to be. Only unknown properties are redirected into the path.
   return new Proxy(procedure, {
     get: (target, prop, receiver) => {
+      if (prop === withScope) {
+        return (scopeKey: string) =>
+          resolveChild({ ...opts, scopeKey }, paths.slice(0, -1), pathParams, getMethod(paths));
+      }
       if (Object.hasOwn(target, prop)) {
         return Reflect.get(target, prop, receiver);
       }
@@ -637,10 +662,42 @@ export function createEdenOptionsProxy<TApp extends AnyElysia>(
   paths: string[] = [],
   pathParams: PositionedPathParam[] = [],
 ): EdenOptionsProxy<TApp> {
+  return createPathProxy(
+    {
+      client: opts.client,
+      scopeKey: opts.scope === undefined ? undefined : edenScopeKey(opts.scope),
+    },
+    paths,
+    pathParams,
+  );
+}
+
+type ProxyState<TApp extends AnyElysia> = {
+  client: Treaty.Create<TApp>;
+  scopeKey?: string;
+};
+
+const withScope = Symbol("eden.scope");
+
+/** Bind a new cache identity to an existing proxy or route branch without reserving a URL segment. */
+export function scopeEden<T extends object>(eden: T, scope: EdenQueryScope): T {
+  const bind = Reflect.get(eden, withScope);
+  if (typeof bind !== "function") throw new TypeError("Expected an Eden options proxy");
+  return bind(edenScopeKey(scope));
+}
+
+function createPathProxy<TApp extends AnyElysia>(
+  opts: ProxyState<TApp>,
+  paths: string[],
+  pathParams: PositionedPathParam[],
+): EdenOptionsProxy<TApp> {
   // Using function as proxy target to support both property access and function calls.
   // This enables: eden.api.users({ id }).get.queryOptions()
   const proxy = new Proxy(function edenProxy() {}, {
-    get: (_target, prop: string) => {
+    get: (_target, prop) => {
+      if (prop === withScope) {
+        return (scopeKey: string) => createPathProxy({ ...opts, scopeKey }, paths, pathParams);
+      }
       // Prevent promise auto-unwrapping when proxy is used in async context.
       // e.g., `await eden` would try to access `.then` which we don't support.
       if (typeof prop === "symbol" || prop === "then") {
@@ -661,7 +718,7 @@ export function createEdenOptionsProxy<TApp extends AnyElysia>(
           ? (args[0] as Record<string, unknown>)
           : {};
       const positionedPathParam = capturePathParam(paths.length - 1, params);
-      return createEdenOptionsProxy(opts, [...paths], [...pathParams, positionedPathParam]);
+      return createPathProxy(opts, [...paths], [...pathParams, positionedPathParam]);
     },
   });
 

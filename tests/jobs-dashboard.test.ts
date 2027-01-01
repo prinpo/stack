@@ -1,4 +1,4 @@
-import { createJobs, defineJob, defineQueue, z } from "@prinpo/stack/jobs";
+import { Queue, createJobs, defineJob, defineQueue, queueHealth, z } from "@prinpo/stack/jobs";
 import { createApiClient } from "@prinpo/stack/query";
 import { RedisClient } from "bun";
 import { spawnSync } from "node:child_process";
@@ -273,6 +273,30 @@ test("private dashboard reads neither payloads nor unrelated queues, and starts 
       expect(result.status, result.stderr).toBe(1);
       expect(result.stderr).toContain("registry");
     }
+    const status = jobsStatus();
+    expect(status.status, status.stderr + status.stdout).toBe(0);
+    expect(status.stdout).not.toContain("private-");
+    expect(JSON.parse(status.stdout)).toMatchObject({
+      ok: true,
+      queues: [
+        {
+          alias: "reports",
+          workers: 0,
+          backlog: 1,
+          waitingAgeMs: expect.any(Number),
+          lastCompletedAt: null,
+        },
+        { alias: "empty", workers: 0, backlog: 0, waitingAgeMs: null },
+      ],
+    });
+    expect(await producer.client.queue.health()).toMatchObject({
+      ok: true,
+      workers: 0,
+      backlog: 1,
+      paused: false,
+      latencyMs: expect.any(Number),
+      counts: { waiting: 1, completed: 0, failed: 0 },
+    });
     expect(await keys()).toEqual(before);
     expect(await waiting.getState()).toBe("waiting");
     await waiting.remove();
@@ -345,6 +369,12 @@ test("remote observation follows a live worker across retries and atomic complet
     const task = await worker.client.queue.add.export("private-error", { jobId: "retry" });
     await expect.poll(() => task.getState()).toBe("completed");
     const data = await view.snapshot("?id=retry");
+    expect(await worker.client.queue.health()).toMatchObject({
+      ok: true,
+      workers: 1,
+      backlog: 0,
+      lastCompletedAt: data.job?.finished,
+    });
     expect(data).toMatchObject({
       profile: "staging",
       remote: true,
@@ -361,6 +391,8 @@ test("remote observation follows a live worker across retries and atomic complet
         },
       },
     });
+    expect(data.queues[0].workerCount).toBe(1);
+    expect(JSON.parse(jobsStatus().stdout).queues[0].workers).toBe(1);
     expect(data.queues[0].workers).toContainEqual(
       expect.objectContaining({
         name: "report-worker",
@@ -631,3 +663,156 @@ test("Eden round-trips exact IDs and job changes without querying unrelated queu
     await producer.close();
   }
 });
+
+function jobsStatus(...args: string[]) {
+  return spawnSync(command[0], [...command.slice(1, -1), "status", "--json", ...args], {
+    cwd,
+    env: env(),
+    encoding: "utf8",
+    timeout: 5000,
+  });
+}
+
+test("status conceals import and Redis errors and rejects consumer startup", async () => {
+  await writeFile(
+    join(cwd, "bad-redis.ts"),
+    `
+    console.error("private-secret");
+    export const jobs = {
+      queues: { q: { name: "q", jobs: {} } },
+      connection: { url: "redis+unix:///missing/private-secret.sock" },
+    };
+  `,
+  );
+  await writeFile(
+    join(cwd, "starts.ts"),
+    `
+    import {createJobs} from "@prinpo/stack/jobs";
+    import {jobs} from "./src/server/jobs";
+    await createJobs(jobs).start();
+    export {jobs};
+  `,
+  );
+  for (const file of ["bad-redis.ts", "starts.ts"]) {
+    const status = jobsStatus("--registry", file, "--timeout-ms", "2500");
+    expect(status.status, status.stderr).toBe(1);
+    expect(JSON.parse(status.stdout)).toEqual({ ok: false, error: "unavailable" });
+    expect(status.stderr).toBe("");
+  }
+});
+
+test("worker ACL restrictions keep metrics available, and failed or stalled Redis reads are bounded", async () => {
+  const native = new Queue("observer", { connection: redis.connection, prefix });
+  try {
+    const client = await native.getBackend().client;
+    client.runCommand = async () => {
+      throw new Error("NOPERM private-secret");
+    };
+    expect(await queueHealth(native)).toMatchObject({ ok: true, workers: null, backlog: 0 });
+    client.llen = async () => {
+      throw new Error("private-secret");
+    };
+    expect(await queueHealth(native)).toEqual({ ok: false, error: "unavailable" });
+    client.llen = () => new Promise(() => {});
+    expect(await queueHealth(native, { timeoutMs: 20 })).toEqual({ ok: false, error: "timeout" });
+    await expect(queueHealth(native, { timeoutMs: 0 })).rejects.toThrow("timeoutMs");
+  } finally {
+    await native.close();
+  }
+});
+
+test("dashboard lists native schedules without their input or template options", async () => {
+  const native = new Queue("empty", { connection: redis.connection, prefix });
+  try {
+    await native.upsertJobScheduler(
+      "nightly",
+      { pattern: "0 2 * * *", tz: "Europe/Warsaw", limit: 10 },
+      {
+        name: "export",
+        data: { password: "private-template" },
+        opts: { backoff: { type: "private-option" } },
+      },
+    );
+    await native.upsertJobScheduler("interval", { every: 60000 }, { name: "export" });
+    await using view = await dashboard();
+    const snapshot = await view.snapshot("?queue=1");
+    expect(JSON.stringify(snapshot)).not.toContain("private-");
+    expect(snapshot.schedulers?.total).toBe(2);
+    expect(snapshot.schedulers?.items).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: "nightly",
+          name: "export",
+          pattern: "0 2 * * *",
+          timezone: "Europe/Warsaw",
+          limit: 10,
+          nextAt: expect.any(Number),
+        }),
+        expect.objectContaining({ id: "interval", every: 60000 }),
+      ]),
+    );
+    expect((await view.snapshot()).schedulers?.total).toBe(0);
+  } finally {
+    await native.removeJobScheduler("nightly");
+    await native.removeJobScheduler("interval");
+    await native.close();
+  }
+});
+
+test("jobs status excludes a worker running --check and the dashboard ignores legacy connections", async () => {
+  const cli = resolve("src/cli/main.ts");
+  const directory = join(cwd, "dist/server/src/server");
+  await mkdir(directory, { recursive: true });
+  await writeFile(
+    join(cwd, "dist/manifest.json"),
+    JSON.stringify({
+      version: 3,
+      frontend: false,
+      backend: false,
+      worker: true,
+      database: false,
+      config: { standalone: { entries: { queues: "src/server/jobs.ts" } } },
+    }),
+  );
+  await writeFile(
+    join(directory, "jobs.ts"),
+    `
+    import {defineQueue} from "@prinpo/stack/jobs";
+    export const jobs={prefix:"${prefix}", connection:${JSON.stringify(redis.connection)},
+      queues:{ reports:defineQueue("reports",{jobs:{}}) }};
+  `,
+  );
+  await writeFile(
+    join(directory, "worker.ts"),
+    `
+    import { startJobsWorker } from "@prinpo/stack/jobs";
+    await startJobsWorker(()=>import("./jobs"),{
+      preflight() {
+        const status = Bun.spawnSync(["bun","--no-env-file",${JSON.stringify(cli)},"jobs","status","--entry","queues","--json"]);
+        if (status.exitCode) throw new Error(status.stdout.toString());
+        console.log("observed workers", JSON.parse(status.stdout.toString()).queues[0].workers);
+      }
+    });
+  `,
+  );
+  const result = spawnSync("bun", ["--no-env-file", cli, "worker", "--check"], {
+    cwd,
+    env: env(),
+    timeout: 6000,
+    encoding: "utf8",
+  });
+  expect(result.status, result.stderr).toBe(0);
+  expect(result.stdout).toContain("observed workers 0");
+  const legacy = new RedisClient(url);
+  try {
+    await legacy.send("CLIENT", [
+      "SETNAME",
+      `${prefix}:${Buffer.from("reports").toString("base64")}:w:legacy`,
+    ]);
+    await using view = await dashboard();
+    expect((await view.snapshot()).queues[0]).toMatchObject({ workerCount: 0, workers: [] });
+    expect(JSON.parse(jobsStatus().stdout).queues[0].workers).toBe(0);
+  } finally {
+    legacy.close();
+  }
+}, 12000);

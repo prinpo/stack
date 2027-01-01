@@ -2,26 +2,23 @@ import type { ChildProcess } from "node:child_process";
 
 import { defineCommand, showUsage } from "citty";
 import { existsSync, watch } from "node:fs";
-import { mkdir, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import type { StackConfig } from "../config/schema";
 
 import { devAuthFile } from "../auth/dev-socket";
-import { buildManifestVersion, readBuildManifest } from "../build-manifest";
+import { readBuildManifest } from "../build-manifest";
 import { readStackConfig } from "../config/load";
 import { builtDatabase } from "../database/files";
 import { migrateDevelopmentDatabase } from "../database/startup";
-import { serverEnvPaths } from "../env/paths";
-import { loadStaticEnv, readJobsShutdownTimeout, selectedServerValues } from "../env/server";
+import { readJobsShutdownTimeout, selectedServerValues } from "../env/server";
 import { jobsCleanupTimeoutMs } from "../jobs/lifecycle";
 import { sessionCompose } from "./compose";
-import { buildDatabase } from "./database-build";
 import { frontendArguments, frontendEnvironment } from "./frontend";
 import { portlessOrigin, sessionListeners } from "./listeners";
 import { environment, profileArgs, takeOptions } from "./options";
-import { type Area, type BuildResult, buildSummary, heading, intro, restartNotice } from "./output";
+import { type Area, intro, restartNotice } from "./output";
 import {
   builtHttpEntry,
   builtWorkerEntry,
@@ -29,32 +26,35 @@ import {
   dashboardSettings,
   inspectCompose,
   isFile,
-  outputs,
   workerEntry,
 } from "./project";
-import { buildRuntime, runtimeInputs } from "./runtime-build";
+import { runtimeInputs } from "./runtime-graph";
 import { runLifecycleScript } from "./scripts";
-import { runBun, spawnBun, stop } from "./tools";
+import { spawnBun, stop } from "./tools";
 import { type Member, dependenciesOf, localDependencies } from "./workspace";
 
 function lifecycleCommand(
   name: string,
   description: string,
-  action: (env: NodeJS.ProcessEnv, standalone: false | "auto" | "full") => Promise<void>,
+  action: (env: NodeJS.ProcessEnv) => Promise<void>,
 ) {
   const mode = name === "dev" ? "development" : "production";
   const defaultProfile = name === "preview" ? "development" : mode;
   const command = defineCommand({
     meta: { name, description },
     args: {
-      ...(name === "build" && {
-        "standalone-full": {
+      ...(name === "dev" && {
+        workspace: {
           type: "boolean" as const,
-          description: "Package a standalone directory with all Stack runtime dependencies",
+          description: "Run Stack applications in this workspace",
         },
-        standalone: {
+        filter: {
+          type: "string" as const,
+          description: "Comma-separated workspace application names",
+        },
+        json: {
           type: "boolean" as const,
-          description: "Package a relocatable Bun runtime in dist/standalone",
+          description: "Emit workspace lifecycle events as JSON lines",
         },
       }),
       env: {
@@ -67,139 +67,19 @@ function lifecycleCommand(
         await showUsage(command, { meta: { name: "stack" } });
         return;
       }
-      const { values, rest } = takeOptions(
-        rawArgs,
-        ["env"],
-        name === "build" ? ["standalone", "standalone-full"] : [],
-      );
+      if (name === "dev" && rawArgs.includes("--workspace")) {
+        const { workspaceDev } = await import("./workspace-dev");
+        return workspaceDev(rawArgs);
+      }
+      const { values, rest } = takeOptions(rawArgs, ["env"]);
       if (rest.length) throw new Error(`Unexpected arguments: ${rest.join(" ")}`);
       await action(
         environment(typeof values.env === "string" ? values.env : undefined, mode, defaultProfile),
-        values["standalone-full"] ? "full" : values.standalone ? "auto" : false,
       );
     },
   });
   return command;
 }
-
-async function outputSize(directory: string): Promise<number> {
-  const entries = await readdir(directory, { withFileTypes: true });
-  const sizes = await Promise.all(
-    entries.map(async (entry) => {
-      const path = join(directory, entry.name);
-      return entry.isDirectory() ? outputSize(path) : entry.isFile() ? (await stat(path)).size : 0;
-    }),
-  );
-  return sizes.reduce((total, bytes) => total + bytes, 0);
-}
-
-export const build = lifecycleCommand(
-  "build",
-  "Build detected capabilities without deployment credentials",
-  async (env, standalone) => {
-    const started = performance.now();
-    intro("build", env.APP_ENV);
-    await rm(outputs.manifest, { force: true });
-    await rm("dist/standalone", { recursive: true, force: true });
-    const { config } = await readStackConfig();
-    const preStatus = await runLifecycleScript(config.scripts?.build?.pre, "build pre", env);
-    if (preStatus) {
-      process.exitCode = preStatus;
-      return;
-    }
-    const app = capabilities(config);
-    const outputsBuilt: Omit<BuildResult, "bytes">[] = [];
-    await Promise.all(
-      [outputs.client, outputs.server, "dist/database"].map((path) =>
-        rm(path, { recursive: true, force: true }),
-      ),
-    );
-    const databaseStarted = performance.now();
-    const database = await buildDatabase(env, config.database);
-    if (database)
-      outputsBuilt.push({
-        area: "database",
-        directory: "dist/database",
-        milliseconds: performance.now() - databaseStarted,
-      });
-    if (app.frontend) {
-      const frontendStarted = performance.now();
-      heading("frontend", "Building browser assets");
-      if (existsSync("env/client"))
-        await loadStaticEnv(["env/client"], {
-          values: env,
-          profile: env.APP_ENV,
-          publicOnly: true,
-        });
-      await runBun(
-        [...frontendArguments("build"), "--outDir", resolve(outputs.client)],
-        frontendEnvironment(env),
-        "inherit",
-        "frontend",
-      );
-      const milliseconds = performance.now() - frontendStarted;
-      outputsBuilt.push({
-        area: "frontend",
-        directory: outputs.client,
-        milliseconds,
-      });
-    }
-    const { worker } = app;
-    if (app.backend || worker) {
-      const backendStarted = performance.now();
-      const area = app.backend ? "backend" : "worker";
-      heading(area, "Packaging Bun runtime modules");
-      if (!database) await loadStaticEnv(serverEnvPaths(), { values: env, profile: env.APP_ENV });
-      await buildRuntime(app.backend, worker);
-      const milliseconds = performance.now() - backendStarted;
-      outputsBuilt.push({
-        area,
-        directory: outputs.server,
-        milliseconds,
-      });
-    }
-    const postStatus = await runLifecycleScript(config.scripts?.build?.post, "build post", env);
-    if (postStatus) {
-      process.exitCode = postStatus;
-      return;
-    }
-    await mkdir("dist", { recursive: true });
-    const manifest =
-      JSON.stringify({
-        version: buildManifestVersion,
-        ...app,
-        database,
-        config: {
-          database: config.database === "external" ? "external" : "managed",
-          scripts: { start: config.scripts?.start, worker: config.scripts?.worker },
-        },
-      }) + "\n";
-    const results = await Promise.all(
-      outputsBuilt.map(async (result) => ({
-        ...result,
-        bytes: await outputSize(result.directory),
-      })),
-    );
-    let deployment: number | undefined;
-    if (standalone) {
-      heading("standalone", "Packaging Bun runtime in dist/standalone");
-      try {
-        const { packageStandalone } = await import("./standalone");
-        await packageStandalone(manifest, {
-          migrations: !!database,
-          full: standalone === "full",
-          startupScripts: !!(config.scripts?.start?.pre || config.scripts?.worker?.pre),
-        });
-        deployment = await outputSize("dist/standalone");
-      } catch (error) {
-        await rm("dist/standalone", { recursive: true, force: true });
-        throw error;
-      }
-    }
-    await writeFile(outputs.manifest, manifest);
-    buildSummary(results, performance.now() - started, env.APP_ENV ?? "production", deployment);
-  },
-);
 
 export const start = lifecycleCommand(
   "start",
@@ -208,7 +88,13 @@ export const start = lifecycleCommand(
     const manifest = readBuildManifest();
     const entry = builtHttpEntry(manifest);
     builtDatabase(manifest);
-    const status = await runLifecycleScript(manifest.config.scripts?.start?.pre, "start pre", env);
+    const status = await runLifecycleScript(
+      manifest.config.scripts?.start?.pre,
+      "start pre",
+      env,
+      undefined,
+      manifest.config.standalone,
+    );
     if (status) {
       process.exitCode = status;
       return;
@@ -228,10 +114,21 @@ export const start = lifecycleCommand(
 );
 
 type LocalCommand = { area: Area; args: string[]; waitForHttp?: boolean };
+type WorkspaceSession = import("./workspace-session").WorkspaceSession;
 
-function developmentCommands(app: ReturnType<typeof capabilities>, managedWatch: boolean) {
+function developmentCommands(
+  app: ReturnType<typeof capabilities>,
+  managedWatch: boolean,
+  workspace?: WorkspaceSession,
+) {
   const commands: LocalCommand[] = [];
-  if (app.worker) commands.push({ area: "worker", args: [workerEntry] });
+  if (app.worker)
+    commands.push({
+      area: "worker",
+      args: workspace
+        ? [resolve(import.meta.dir, "workspace-worker.ts"), resolve(workerEntry)]
+        : [workerEntry],
+    });
   if (app.backend)
     commands.push({
       area: "backend",
@@ -286,20 +183,21 @@ function previewCommands(app: ReturnType<typeof readBuildManifest>) {
 export const dev = lifecycleCommand(
   "dev",
   "Run detected capabilities with native code watching",
-  async (env) => {
-    const { config } = await readStackConfig();
-    const app = capabilities(config);
-    const packages = app.backend || app.worker ? localDependencies() : [];
-    return localSession(
-      "dev",
-      env,
-      app,
-      developmentCommands(app, app.worker || packages.length > 0),
-      config,
-      packages,
-    );
-  },
+  (env) => developmentSession(env),
 );
+
+export async function developmentSession(env: NodeJS.ProcessEnv, workspace?: WorkspaceSession) {
+  const { config } = await readStackConfig();
+  const app = capabilities(config);
+  const packages = app.backend || app.worker ? localDependencies() : [];
+  const commands = developmentCommands(
+    app,
+    !!workspace || app.worker || packages.length > 0,
+    workspace,
+  );
+  return localSession("dev", env, app, commands, config, packages, workspace);
+}
+
 export const preview = lifecycleCommand(
   "preview",
   "Run the last build locally with preview services and workers",
@@ -317,6 +215,7 @@ async function localSession(
   commands: LocalCommand[],
   config: StackConfig,
   packages: Member[] = [],
+  workspace?: WorkspaceSession,
 ) {
   const watching = mode === "dev";
   const dashboard = dashboardSettings(config, mode);
@@ -337,6 +236,10 @@ async function localSession(
   }
   let ports = new DisposableStack();
   let listeners: Awaited<ReturnType<typeof sessionListeners>>;
+  const selectListeners = () =>
+    workspace
+      ? workspace.listeners(ports, app, env, origin)
+      : sessionListeners(ports, app, env, watching, origin);
   let children: ChildProcess[] = [];
   const areas = new WeakMap<ChildProcess, Area>();
   const gracePeriods = new WeakMap<ChildProcess, number>();
@@ -372,11 +275,12 @@ async function localSession(
   const close = (status: number) => {
     if (!closing) {
       closing = true;
+      workspace?.stopping();
       cancellation.abort(status);
       finish(status);
     }
   };
-  const managedWatch = app.worker || packages.length > 0;
+  const managedWatch = (workspace && app.backend) || app.worker || packages.length > 0;
   let runtimePackages = new Set(packages.map((pkg) => pkg.dir));
   let imports: Set<string> | undefined;
   const launch = async (targets = commands) => {
@@ -424,6 +328,7 @@ async function localSession(
       );
       children.push(child);
       areas.set(child, command.area);
+      workspace?.observe(command.area, child);
       if (command.area === "dashboard") {
         // The optional observer must never take down the application.
         child.once("error", (error) => console.error(`[dashboard] ${error.message}`));
@@ -509,10 +414,12 @@ async function localSession(
         restartFrontend = false;
         restarting = restarting
           .then(async () => {
+            if (closing || !launched) return;
             // Keep the private dashboard link valid across ordinary code edits.
             const restart = (area?: Area) =>
               fullRestart || (area !== "frontend" && area !== "dashboard");
             const previous = children.filter((child) => restart(areas.get(child)));
+            workspace?.restarting(changedPath, previous);
             children = children.filter((child) => !previous.includes(child));
             await stopChildren(previous);
             if (!closing && launched) {
@@ -520,7 +427,7 @@ async function localSession(
               if (fullRestart && !origin) {
                 ports.dispose();
                 ports = new DisposableStack();
-                listeners = await sessionListeners(ports, app, env, watching, origin);
+                listeners = await selectListeners();
               }
               await launch(commands.filter((command) => restart(command.area)));
             }
@@ -553,7 +460,7 @@ async function localSession(
       cancellation.signal,
     );
     if (preStatus) close(preStatus);
-    if (!closing) listeners = await sessionListeners(ports, app, env, watching, origin);
+    if (!closing) listeners = await selectListeners();
     if (!closing) await launch();
     process.exitCode = await completed;
   } catch (error) {
@@ -561,6 +468,7 @@ async function localSession(
     throw error;
   } finally {
     try {
+      workspace?.stopping();
       clearTimeout(debounce);
       for (const watcher of watchers) watcher.close();
       await restarting;

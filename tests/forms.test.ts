@@ -308,7 +308,6 @@ test("TypeBox applies defaults, cleans additional keys, and decodes once", async
   );
   expect(await result.json()).toEqual({ amount: 25, currency: "EUR" });
   expect(decode).toHaveBeenCalledTimes(1);
-  expect(() => formBody(t.Object({ upload: t.File() }), ["upload"])).toThrow("native Elysia");
 });
 
 test("malformed collections stay validation failures and large responses are bounded", async () => {

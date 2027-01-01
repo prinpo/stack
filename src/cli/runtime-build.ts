@@ -1,56 +1,84 @@
 import { createPathsMatcher, getTsconfig } from "get-tsconfig";
+import { readdirSync } from "node:fs";
 import { copyFile, mkdir, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 
-import { isFile, outputs, workerEntry } from "./project";
+import type { StackConfig } from "../config/schema";
 
-/** Resolve local imports from the two runtime entries using Bun's own resolver. */
-export async function runtimeInputs(
-  backend: boolean,
-  worker: boolean,
-  mode: "development" | "production",
-) {
-  const entrypoints = [
-    ...(backend ? ["src/server/index.ts"] : []),
-    ...(worker ? [workerEntry] : []),
-  ];
-  const files = new Set<string>();
-  const result = await Bun.build({
-    entrypoints,
-    target: "bun",
-    packages: "external",
-    // Bun otherwise folds production-only imports out of the graph by default.
-    define: { "process.env.NODE_ENV": JSON.stringify(mode) },
-    metafile: true,
-    throw: false,
-    plugins: [
-      {
-        name: "stack-runtime-inputs",
-        setup(build) {
-          // We ship unbundled modules. A file removed by tree shaking can still
-          // be imported at runtime, even when absent from the final metafile.
-          build.onLoad({ filter: /.*/, namespace: "file" }, ({ path }) => {
-            files.add(path);
-          });
-        },
-      },
-    ],
-  });
-  if (!result.success)
-    throw new Error(
-      result.logs
-        .map((log) => {
-          const location = log.position;
-          return location ? `${location.file}:${location.line}: ${log.message}` : log.message;
-        })
-        .join("\n"),
-    );
-  return { files, inputs: result.metafile?.inputs ?? {} };
+import { runtimeFile, safeAssetPath, safeServerPath } from "../runtime-files";
+import { runtimeImports } from "./import-graph";
+import { isFile, outputs } from "./project";
+import { runtimeInputs as initialGraph, moduleGraph } from "./runtime-graph";
+
+/** Supplement Bun's graph with local imports such as const id = "./plugin"; await import(id). */
+export const runtimeInputs: typeof initialGraph = async (backend, worker, mode, standalone) => {
+  const graph = await initialGraph(backend, worker, mode, standalone);
+  if (mode !== "production") return graph;
+  const { files, inputs } = graph;
+  let added = [...files];
+  while (added.length) {
+    const pending = new Set<string>();
+    for (const file of added) {
+      if (!/\.[cm]?[jt]sx?$/.test(file) || !safeServerPath(relative(process.cwd(), file))) continue;
+      const imports = new Set<string>();
+      try {
+        runtimeImports(file, imports);
+      } catch {
+        // Keep Bun's graph for syntax unsupported by the optional Babel scanner.
+        continue;
+      }
+      for (const id of imports) {
+        if (!/^\.\.?\//.test(id)) continue;
+        const path = id.split(/[?#]/, 1)[0];
+        const source = resolve(dirname(file), path);
+        if (files.has(source)) continue;
+        const target = isFile(source) ? source : Bun.resolveSync(path, dirname(file));
+        if (!files.has(target)) pending.add(runtimeFile(relative(process.cwd(), target)));
+      }
+    }
+    if (!pending.size) break;
+    const next = await moduleGraph([...pending], "production");
+    Object.assign(inputs, next.inputs);
+    added = [...next.files].filter((file) => !files.has(file));
+    for (const file of added) files.add(file);
+  }
+  return graph;
+};
+
+// Match names ourselves so the filesystem never follows a glob's symlinked prefix.
+function includeAssets(files: Set<string>, pattern: string) {
+  const glob = new Bun.Glob(pattern);
+  const prefix = pattern.split(/[*?{[]/, 1)[0];
+  const depth = pattern.includes("**") ? Infinity : pattern.split("/").length;
+  let matched = false;
+  function visit(directory: string, level: number) {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      const path = join(directory, entry.name);
+      if (!path.startsWith(prefix) && !prefix.startsWith(path + "/")) continue;
+      if (entry.isDirectory()) {
+        if (level < depth && safeServerPath(path)) visit(path, level + 1);
+        continue;
+      }
+      if (entry.isSymbolicLink() && prefix.startsWith(path + "/"))
+        throw new Error(`Symlink in runtime asset path: ${path}`);
+      if (!glob.match(path)) continue;
+      if (!safeAssetPath(path)) throw new Error(`Unsafe runtime asset: ${path}`);
+      files.add(resolve(path));
+      matched = true;
+    }
+  }
+  visit(".", 1);
+  if (!matched) throw new Error(`No files matched standalone.assets pattern: ${pattern}`);
 }
 
-/** Preserve module URLs for both Bun commands. */
-export async function buildRuntime(backend: boolean, worker: boolean) {
-  const { files, inputs } = await runtimeInputs(backend, worker, "production");
+/** Preserve module URLs and application-relative private asset paths. */
+export async function buildRuntime(
+  backend: boolean,
+  worker: boolean,
+  standalone?: StackConfig["standalone"],
+) {
+  const { files, inputs } = await runtimeInputs(backend, worker, "production", standalone);
+  for (const pattern of standalone?.assets ?? []) includeAssets(files, pattern);
   await Promise.all(
     Array.from(files, async (input) => {
       const path = relative(process.cwd(), input);
@@ -62,9 +90,11 @@ export async function buildRuntime(backend: boolean, worker: boolean) {
           `Runtime import outside the application: ${path} (imported by ${importer ?? "runtime entry"}). Move it inside the application or use a workspace package.`,
         );
       }
+      if (!safeServerPath(path)) throw new Error(`Unsafe runtime input: ${path}`);
+      const source = runtimeFile(path);
       const target = join(outputs.server, path);
       await mkdir(dirname(target), { recursive: true });
-      await copyFile(input, target);
+      await copyFile(source, target);
     }),
   );
   if (backend)

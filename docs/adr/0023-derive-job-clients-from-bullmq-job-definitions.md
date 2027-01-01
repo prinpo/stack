@@ -10,4 +10,6 @@ Validate serialized input before enqueueing and store it unchanged. Validate aga
 
 Bound producer waits, retain worker reconnection and drain for `JOBS_SHUTDOWN_TIMEOUT_MS` (default 30000, zero skips draining). See [independent workers](0024-run-independent-workers-with-native-json-results.md).
 
-Bulk helpers, schedulers and typed flows remain deferred. For flows, validate declared child kinds, infer their result union and preserve child-before-parent execution. Default to `failParentOnFailure` without cancelling siblings.
+Support recurring work through typed queue declarations backed by native BullMQ Job Schedulers. The job name selects its schema input. Validate the serialized template and interval or cron/timezone before registration. Each consuming replica upserts by stable queue-local ID after successful preflight and setup, before consumption. Producers and worker checks leave schedules unchanged. Remove only explicitly retired IDs so a partial registry cannot delete other applications' schedules. Keep application handlers idempotent and coordinate conflicting revisions during rollout. Scheduler cadence depends on workers starting jobs and does not guarantee delivery of every elapsed tick.
+
+Bulk helpers and typed flows remain deferred. For flows, validate declared child kinds, infer their result union and preserve child-before-parent execution. Default to `failParentOnFailure` without cancelling siblings.

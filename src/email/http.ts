@@ -36,7 +36,7 @@ function http<Provider extends string>(
       const response = await request(url, {
         method: "POST",
         headers,
-        body: JSON.stringify(payload(message)),
+        body: JSON.stringify(payload({ ...message, headers: messageHeaders(message) })),
         redirect: "error",
         signal,
       });
@@ -63,6 +63,10 @@ function formatted({ name, email }: PreparedEmail["from"]) {
   return name ? `"${name.replace(/["\\]/g, "\\$&")}" <${email}>` : email;
 }
 
+function messageHeaders({ headers, messageId }: PreparedEmail) {
+  return messageId ? { ...headers, "Message-ID": messageId } : headers;
+}
+
 export function resend(options: HttpOptions & { tags?: { name: string; value: string }[] }) {
   return http("resend", "https://api.resend.com/emails", options, (message) => ({
     from: formatted(message.from),
@@ -74,10 +78,11 @@ export function resend(options: HttpOptions & { tags?: { name: string; value: st
     text: message.text,
     html: message.html,
     headers: message.headers,
-    attachments: message.attachments?.map(({ filename, content, contentType }) => ({
+    attachments: message.attachments?.map(({ filename, content, contentType, cid }) => ({
       filename,
       content: content.toString("base64"),
       content_type: contentType,
+      content_id: cid,
     })),
     tags: options.tags,
   }));
@@ -95,10 +100,11 @@ export function postmark(options: HttpOptions & { messageStream?: string; tag?: 
     HtmlBody: message.html,
     Headers:
       message.headers && Object.entries(message.headers).map(([Name, Value]) => ({ Name, Value })),
-    Attachments: message.attachments?.map(({ filename, content, contentType }) => ({
+    Attachments: message.attachments?.map(({ filename, content, contentType, cid }) => ({
       Name: filename,
       Content: content.toString("base64"),
       ContentType: contentType ?? "application/octet-stream",
+      ContentID: cid && `cid:${cid}`,
     })),
     MessageStream: options.messageStream,
     Tag: options.tag,
@@ -117,11 +123,12 @@ export function sendGrid(options: HttpOptions & { categories?: string[]; region?
       ...(message.html ? [{ type: "text/html", value: message.html }] : []),
     ],
     headers: message.headers,
-    attachments: message.attachments?.map(({ filename, content, contentType }) => ({
+    attachments: message.attachments?.map(({ filename, content, contentType, cid }) => ({
       filename,
       content: content.toString("base64"),
       type: contentType,
-      disposition: "attachment",
+      disposition: cid ? "inline" : "attachment",
+      content_id: cid,
     })),
     categories: options.categories,
   }));

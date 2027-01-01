@@ -9,8 +9,9 @@ import react, { type Options as ReactOptions } from "@vitejs/plugin-react";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { apiPrefix, escapeRegExp } from "./api-prefix";
+import { apiProxyPattern } from "./api-prefix";
 import { browserLogPlugin } from "./browser-log/vite";
+import { browserModules } from "./browser-modules";
 import { readServerConnection } from "./env/server";
 import { varlockVitePlugin } from "./env/vite";
 import { importProtection } from "./import-protection";
@@ -21,7 +22,17 @@ export { stackTooling, stackImports } from "./vite-tooling";
 
 export interface StackOptions {
   /** Omit for a frontend-only app. Paths are forwarded without rewriting. */
-  api?: true | { target?: string; prefix?: string; serverEnv?: string };
+  api?:
+    | true
+    | {
+        target?: string;
+        prefix?: string;
+        /** Additional exact paths or namespaces such as /login and /internal/*. */
+        routes?: readonly string[];
+        serverEnv?: string;
+      };
+  /** Additional server-only file globs relative to the application or workspace root. */
+  importProtection?: { serverOnly?: readonly string[] };
   router?: Omit<Partial<RouterConfig>, "target">;
   react?: ReactOptions;
 }
@@ -29,9 +40,7 @@ export interface StackOptions {
 /** React, file-based routes, and an optional same-origin API connection. */
 export function stack(options: StackOptions = {}): PluginOption[] {
   const api = options.api === true ? {} : options.api;
-  const prefix = apiPrefix(api?.prefix);
-  let target = api?.target;
-  const managed = !!api && !target;
+  const proxyPattern = apiProxyPattern(api?.prefix, api?.routes);
   let profile: string | undefined;
   let projectRoot: string;
   const router = {
@@ -40,7 +49,8 @@ export function stack(options: StackOptions = {}): PluginOption[] {
     ...options.router,
   };
   const context = createRouterPluginContext();
-  const protect = () => importProtection(() => profile, api?.serverEnv);
+  const protect = () =>
+    importProtection(() => profile, api?.serverEnv, options.importProtection?.serverOnly);
   return [
     {
       name: "prinpo:source-root",
@@ -60,7 +70,7 @@ export function stack(options: StackOptions = {}): PluginOption[] {
         return {
           // Vite builds web workers with a separate plugin list.
           worker: {
-            plugins: () => [protect(), ...(workerPlugins?.() ?? [])],
+            plugins: () => [protect(), browserModules(), ...(workerPlugins?.() ?? [])],
           },
           root: resolve(projectRoot, "src"),
           cacheDir: resolve(projectRoot, config.cacheDir ?? "node_modules/.vite"),
@@ -76,6 +86,7 @@ export function stack(options: StackOptions = {}): PluginOption[] {
       },
     },
     protect(),
+    browserModules(),
     varlockVitePlugin({ profile: () => profile, rootDir: () => projectRoot, optional: true }),
     routerGenerator(router, context),
     tanStackRouterCodeSplitter(router, context),
@@ -84,7 +95,8 @@ export function stack(options: StackOptions = {}): PluginOption[] {
     {
       name: "prinpo:stack",
       async config(_config, environment) {
-        if (managed && environment.command === "serve") {
+        let target = api?.target;
+        if (api && !target && environment.command === "serve") {
           const connection = await readServerConnection({
             root: projectRoot,
             server: api?.serverEnv,
@@ -120,7 +132,7 @@ export function stack(options: StackOptions = {}): PluginOption[] {
             api && target
               ? {
                   proxy: {
-                    [`^${escapeRegExp(prefix)}(?:/|\\?|$)`]: {
+                    [proxyPattern]: {
                       target,
                       changeOrigin: true,
                     },

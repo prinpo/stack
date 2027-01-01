@@ -4,6 +4,25 @@ export type { StandardSchemaV1 };
 
 export type FormPath = readonly (string | number)[];
 
+// Keep recursive schemas finite while accepting deeper declared paths.
+type FieldPath<T, Index, Depth extends unknown[] = []> = Depth["length"] extends 5
+  ? readonly (string | Index)[]
+  : unknown extends T
+    ? readonly (string | Index)[]
+    : T extends readonly (infer Item)[]
+      ? readonly [Index] | readonly [Index, ...FieldPath<Item, Index, [...Depth, unknown]>]
+      : T extends object
+        ? {
+            [K in keyof T & string]:
+              | readonly [K]
+              | readonly [K, ...FieldPath<T[K], Index, [...Depth, unknown]>];
+          }[keyof T & string]
+        : never;
+
+export type FormField<T, Index = number> = T extends unknown
+  ? (unknown extends T ? string : keyof T & string) | FieldPath<T, Index>
+  : never;
+
 const messages = {
   invalid: "Check this value.",
   invalid_type: "Enter a value of the expected type.",
@@ -131,4 +150,37 @@ export function getFormMessages(
   format?: FormMessage,
 ): string[] {
   return getFieldMessages(issues, [], format);
+}
+
+/** Partial locale catalog. Missing entries retain the current local message. */
+export type FormDictionary = Partial<Record<FormIssue["code"], string>>;
+
+export function formMessages(dictionary: FormDictionary): FormMessage {
+  return ({ code }) => (Object.hasOwn(dictionary, code) ? dictionary[code] : undefined);
+}
+
+/** Map application-owned error codes to concrete input fields or the whole form. */
+export type FormIssueMap<Input, Code extends string> = Record<
+  Code,
+  {
+    field: FormField<Input> | readonly [];
+    code: FormIssueCode;
+  }
+>;
+
+/** Ignore server copy and paths, including for unexpected runtime codes. */
+export function mapFormIssues<Input, Code extends string>(
+  issues: readonly { code: Code }[],
+  mapping: FormIssueMap<Input, Code>,
+): FormIssue[] {
+  return issues.map((issue) => {
+    const target = Object.hasOwn(mapping, issue.code) ? mapping[issue.code] : undefined;
+    const field: string | FormPath = target?.field ?? [];
+    const code = target?.code ?? "invalid";
+    return {
+      path: typeof field === "string" ? [field] : field,
+      code,
+      message: messages[code],
+    };
+  });
 }

@@ -42,10 +42,10 @@ Install [Portless](https://portless.sh) separately. Run these commands at the wo
 ```sh
 bunx @prinpo/stack init apps/shop --fullstack --portless
 bunx @prinpo/stack init apps/admin --fullstack --portless
-bun run --filter shop --filter admin dev
+bun run --cwd apps/shop stack dev --workspace --filter shop,admin
 ```
 
-Open each printed address and request `/api/health` on both. Both should return `{"ok":true}`. Each Vite server proxies relative `/api` requests to its own private backend. Stop one app to verify the other remains available when running them in separate terminals. A single filtered command stops both on Ctrl+C.
+Open each printed address and request `/api/health` on both. Both should return `{"ok":true}`. Each Vite server proxies relative `/api` requests to its own private backend. Ctrl+C shuts down both sessions. To stop each app separately, run its own `bun run dev` in a separate terminal.
 
 | Entry points                                     | Example development script                               | Public listener           |
 | ------------------------------------------------ | -------------------------------------------------------- | ------------------------- |
@@ -55,6 +55,49 @@ Open each printed address and request `/api/health` on both. Both should return 
 | Worker only                                      | `stack dev`                                              | None                      |
 
 For a worker alongside HTTP, add [the worker entry](jobs.md#queue-registry-and-worker-entry) to the same app. The HTTP command stays unchanged. Portless handles app URLs. Assign distinct host ports to any databases or other Compose services each app publishes.
+
+## Supervise workspace sessions
+
+Run the installed Stack CLI from the root or any member. With an isolated linker, use `bun run --cwd apps/shop stack` as above to reach the member's binary.
+
+```sh
+stack dev --workspace
+stack dev --workspace --filter shop,@demo/admin --env staging
+stack dev --workspace --filter shop --filter gallery --json
+```
+
+Stack follows Bun's workspace patterns and exclusions. It selects members that declare `@prinpo/stack` and contain `src/index.html`, `src/server/index.ts` or `src/server/worker.ts`. Filters match exact package names, including scopes. Unknown names stop the command before any app starts.
+
+Each app runs in its own directory with its own [development lifecycle](development.md), environment files, Compose policy, migrations, hooks and watchers. The optional profile applies to all selected apps. Use a separate Compose project for each managed session or configure shared services as external. A source change restarts the affected app processes while the other sessions keep running. Server environment edits can change the selected ports. Session hooks run once across watched restarts.
+
+Stack starts the sessions directly. It recognizes the two standard dev scripts `portless shop stack dev` and `portless --name shop stack dev`. Give each app a distinct Portless name. If an outer Portless command already supplies a listener, select only one HTTP app. Use the individual package scripts for custom shell wrappers. Without Portless, Stack selects available local ports and respects Vite's `strictPort`.
+
+### Read lifecycle events
+
+With `--json`, stdout carries one JSON object per line. Application and tool logs go to stderr with the package name. Events from different apps can interleave. For example, a full-stack app can report the following listener addresses.
+
+```json
+{
+  "app": "shop",
+  "path": "apps/shop",
+  "event": "ready",
+  "origin": "https://shop.localhost",
+  "frontend": "https://shop.localhost",
+  "backend": "http://127.0.0.1:41237"
+}
+```
+
+| Event                 | Meaning                                                                                                                                                                  |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `starting`            | Stack is starting the member session.                                                                                                                                    |
+| `started`, `exited`   | A process starts or exits. Check `area` and `pid`, plus `code` and `signal` on exit.                                                                                     |
+| `ready`               | The local HTTP listeners accept connections and the worker entry, if present, has finished startup. Use `origin` for the public address. Worker-only apps report `null`. |
+| `restarting`          | The watcher detected a change at `changed`, relative to the app. Wait for the next `ready` before using its addresses again.                                             |
+| `stopping`, `stopped` | The session starts cleanup, then reports its final exit `code`.                                                                                                          |
+
+Await `startJobsWorker` at the top level of the worker entry so that readiness includes worker setup. The listener checks do not test external proxy reachability or application health endpoints. Keep certificate trust, LAN exposure and application-specific checks in your own tooling.
+
+SIGINT and SIGTERM stop the selected sessions and wait for cleanup. The supervisor exits with 130 or 143 respectively. If a session fails, Stack stops its siblings and returns the first failure status.
 
 ## Share a source package
 

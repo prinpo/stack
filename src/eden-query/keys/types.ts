@@ -42,6 +42,8 @@ export interface EdenQueryKeyPathParam {
  * @template TInput - The input type for the query
  */
 export type EdenQueryKeyMeta<TInput = unknown> = {
+  /** Canonical cache scope, independent of request parameters. */
+  scope?: string;
   /** Input parameters for the query */
   input?: TInput;
   /** Ordered path-parameter applications kept separate from request input */
