@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 
+import { WorkerResources } from "../src/jobs/resources";
 import { type TestRedis, testRedis } from "./test-utils/redis";
 
 let redis: TestRedis;
@@ -218,6 +219,61 @@ test.each(["cleanup", "loader cleanup"])(
     expect(result.stderr).toContain(`Jobs ${operation} timeout`);
     expect(result.stderr).not.toContain("shutdown timed out");
     expect(result.stdout).toBe("");
+  },
+);
+
+test("resource observation preserves native disposal order and the full error chain", async () => {
+  const calls: string[] = [];
+  const resources = new WorkerResources();
+  const first = new Error("first");
+  const last = new Error("last");
+  const resource = {
+    [Symbol.asyncDispose]: async function () {
+      expect(this).toBe(resource);
+      calls.push("use");
+      throw last;
+    },
+  };
+  expect(resources.use(resource)).toBe(resource);
+  expect(
+    resources.adopt("adopt", (value) => {
+      calls.push(value);
+      expect(resources.pendingFailures).toEqual([first]);
+    }),
+  ).toBe("adopt");
+  resources.defer(() => {
+    calls.push("defer");
+    throw first;
+  });
+  await expect(resources.disposeAsync()).rejects.toMatchObject({ error: last, suppressed: first });
+  expect(resources.pendingFailures).toEqual([]);
+  await resources.disposeAsync();
+  expect(calls).toEqual(["defer", "adopt", "use"]);
+  expect(() => resources.use(resource)).toThrow(ReferenceError);
+});
+
+test.each(["loader", "worker"])(
+  "a stalled %s disposer preserves earlier errors on the same stack",
+  (phase) => {
+    const result = runWorker(`
+      import { JobsTimeoutError } from "@prinpo/stack/jobs";
+      await startJobsWorker(async ({ resources }) => {
+        resources.defer(() => new Promise(() => {}));
+        resources.adopt("cleanup", async operation => { throw new JobsTimeoutError(operation); });
+        resources.use({ [Symbol.dispose]() { throw new Error("sync failure"); } });
+        resources.defer(() => { throw new Error("first failure"); });
+        if (${phase === "loader"}) {
+          process.kill(process.pid, "SIGTERM");
+          await new Promise(() => {});
+        }
+        return {jobs:{queues:{work:defineQueue(name,{jobs:{}})},connection,shutdownTimeoutMs:0}};
+      });
+      process.kill(process.pid, "SIGTERM");
+      await new Promise(() => {});
+    `);
+    expect(result.status, result.stderr).toBe(1);
+    expect(result.stderr).toMatch(/first failure[\s\S]*sync failure[\s\S]*Jobs cleanup timeout/);
+    expect(result.stderr).toContain("Jobs worker shutdown timed out after 2500 ms");
   },
 );
 

@@ -41,13 +41,19 @@ class JobsChildPool extends ChildPool {
     }
   }
 
-  async dispose() {
+  async dispose(report: (error: unknown) => void) {
     await Promise.all(
       this.getAllFree().map(async (child) => {
         const done = Promise.withResolvers<void>();
+        let failure: Error | undefined;
         const message = (reply: { cmd?: string; error?: string }) => {
+          if (reply.cmd === "stack:dispose-failed") {
+            failure = new Error(reply.error);
+            report(failure);
+          }
           if (reply.cmd === "stack:disposed") {
-            if (reply.error) done.reject(new Error(reply.error));
+            if (failure) done.reject(failure);
+            else if (reply.error) done.reject(new Error(reply.error));
             else done.resolve();
           }
         };
@@ -209,7 +215,7 @@ export class JobsWorker extends Worker<unknown, unknown> {
     this.sandboxPool?.forceStop();
   }
 
-  async shutdown(force: boolean) {
+  async shutdown(force: boolean, report: (error: unknown) => void) {
     try {
       if (force) {
         this.forced = true;
@@ -217,10 +223,10 @@ export class JobsWorker extends Worker<unknown, unknown> {
         // Stop interrupted attempts from recording a terminal failure.
         await this.getBackend().close(true);
       }
-      await this.sandboxPool?.dispose();
+      await this.sandboxPool?.dispose(report);
     } catch (error) {
       force = true;
-      throw error;
+      report(error);
     } finally {
       try {
         if (force) await this.sandboxPool?.terminate();

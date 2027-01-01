@@ -245,19 +245,21 @@ test.each(["start", "worker"] as const)(
   30_000,
 );
 
-test("a worker deadline kills the sandbox process even if its disposer hangs", async () => {
-  const cwd = await createTestDirectory("jobs-stuck-disposer");
-  // Observe the sandbox independently of the host. A killed process releases
-  // its socket even in a container whose PID 1 has not reaped it yet.
-  let sandbox: Socket | undefined;
-  await using listener = createServer((socket) => {
-    sandbox = socket;
-  });
-  const port = await listenOnTestPort(listener);
-  try {
-    await writeFile(
-      join(cwd, "queue.ts"),
-      `
+test.each(["sandbox", "failed sandbox", "native close"])(
+  "a worker deadline stops the sandbox and preserves failures during stuck %s cleanup",
+  async (phase) => {
+    const cwd = await createTestDirectory("jobs-stuck-disposer");
+    // Observe the sandbox independently of the host. A killed process releases
+    // its socket even in a container whose PID 1 has not reaped it yet.
+    let sandbox: Socket | undefined;
+    await using listener = createServer((socket) => {
+      sandbox = socket;
+    });
+    const port = await listenOnTestPort(listener);
+    try {
+      await writeFile(
+        join(cwd, "queue.ts"),
+        `
       import { once } from "node:events";
       import { createConnection } from "node:net";
       import { defineJob, defineQueue, z } from "@prinpo/stack/jobs";
@@ -266,40 +268,50 @@ test("a worker deadline kills the sandbox process even if its disposer hangs", a
         jobs: { echo: defineJob({ input: z.string(), async load(resources) {
           resources.defer(async () => {
             const socket = createConnection(${port}, "127.0.0.1");
+            await once(socket, "connect");
+            if (${phase === "native close"}) throw new Error("sandbox failure");
             await once(socket, "close");
             process.exit(1); // The test closed its end to clean up a surviving child.
           });
+          if (${phase === "failed sandbox"}) resources.defer(() => { throw new Error("sandbox failure"); });
           return job => job.data;
         } }) },
       });
     `,
-    );
-    await writeFile(
-      join(cwd, "worker.ts"),
-      `
-      import { startJobsWorker } from "@prinpo/stack/jobs";
+      );
+      await writeFile(
+        join(cwd, "worker.ts"),
+        `
+      import { startJobsWorker, Worker } from "@prinpo/stack/jobs";
       import work from "./queue";
+      if (${phase === "native close"}) Worker.prototype.close = () => new Promise(() => {});
       await startJobsWorker(async () => ({ jobs: {
         queues: { work }, connection: ${JSON.stringify(redis.connection)}, shutdownTimeoutMs: 0,
       }}));
       process.kill(process.pid, "SIGTERM");
     `,
-    );
-    const worker = Bun.spawn(["bun", "--no-env-file", "worker.ts"], {
-      cwd,
-      stderr: "pipe",
-      timeout: 6000,
-      killSignal: "SIGKILL",
-    });
-    const [status, stderr] = await Promise.all([worker.exited, new Response(worker.stderr).text()]);
-    expect(status, stderr).toBe(143);
-    expect(stderr).toContain("Jobs worker shutdown timed out after 2500 ms");
-    await expect.poll(() => sandbox?.destroyed).toBe(true);
-  } finally {
-    sandbox?.destroy();
-    await rm(cwd, { recursive: true, force: true });
-  }
-}, 10_000);
+      );
+      const worker = Bun.spawn(["bun", "--no-env-file", "worker.ts"], {
+        cwd,
+        stderr: "pipe",
+        timeout: 6000,
+        killSignal: "SIGKILL",
+      });
+      const [status, stderr] = await Promise.all([
+        worker.exited,
+        new Response(worker.stderr).text(),
+      ]);
+      expect(status, stderr).toBe(phase === "sandbox" ? 143 : 1);
+      if (phase !== "sandbox") expect(stderr.match(/sandbox failure/g)).toHaveLength(1);
+      expect(stderr).toContain("Jobs worker shutdown timed out after 2500 ms");
+      await expect.poll(() => sandbox?.destroyed).toBe(true);
+    } finally {
+      sandbox?.destroy();
+      await rm(cwd, { recursive: true, force: true });
+    }
+  },
+  10_000,
+);
 
 test.each([false, true])(
   "shutdown force-stops a noncooperative sandbox with useWorkerThreads=%s",

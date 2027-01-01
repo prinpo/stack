@@ -300,7 +300,10 @@ function createRuntime<Q extends QueueDefinitions>(
     closing = done.promise;
     // Checks connect to Redis but never consume work that needs draining.
     const grace = wasReady && mode !== "check" ? shutdownTimeoutMs : 0;
-    const failures: unknown[] = [];
+    const failures = new Set<unknown>();
+    const recordFailure = (error: unknown) => {
+      failures.add(error);
+    };
     const shutdown = async (drainUntil: number) => {
       const draining = Promise.all(workers.map((worker) => worker.drain()));
       lifecycle.abort(
@@ -319,7 +322,7 @@ function createRuntime<Q extends QueueDefinitions>(
       for (const cancel of pendingWaits) cancel(new Error("Jobs runtime is closed"));
       // Active attempts have either persisted their outcome or exhausted the grace period.
       const tasks = [
-        ...workers.map((worker) => worker.shutdown(force)),
+        ...workers.map((worker) => worker.shutdown(force, recordFailure)),
         resources.disposeAsync(),
         ...[...queues.values(), ...events.values()].map(async (resource) => {
           await resource.getBackend().close(true);
@@ -327,12 +330,12 @@ function createRuntime<Q extends QueueDefinitions>(
         }),
       ];
       // Capture each failure as it arrives, even if a sibling never settles.
-      await Promise.all(tasks.map((task) => task.catch((error) => failures.push(error))));
-      if (failures.length) throw new AggregateError(failures, "Jobs cleanup failed");
+      await Promise.all(tasks.map((task) => task.catch(recordFailure)));
+      if (failures.size) throw new AggregateError(failures, "Jobs cleanup failed");
     };
     void withCleanupDeadline(grace, "cleanup", shutdown, (budget) => {
       for (const worker of workers) worker.forceStopSandbox();
-      startup?.host?.onCleanupTimeout(budget, failures);
+      startup?.host?.onCleanupTimeout(budget, [...failures]);
     })
       .finally(() => {
         state = "closed";

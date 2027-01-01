@@ -7,6 +7,7 @@ import type { QueueDefinition } from "./types";
 
 import { loadServerEnv } from "../env/server";
 import { openQueue, processDefinedJob } from "./processor";
+import { WorkerResources } from "./resources";
 
 const settings = JSON.parse(process.env._STACK_JOBS_SANDBOX!) as {
   module: string;
@@ -14,7 +15,11 @@ const settings = JSON.parse(process.env._STACK_JOBS_SANDBOX!) as {
   jobs: string[];
   logging: boolean;
 };
-const resources = new AsyncDisposableStack();
+const reply = (message: object) =>
+  parentPort ? parentPort.postMessage(message) : process.send!(message);
+const resources = new WorkerResources((error) => {
+  reply({ cmd: "stack:dispose-failed", error: String(error) });
+});
 async function initialize() {
   try {
     await loadServerEnv({ client: false });
@@ -43,8 +48,6 @@ const dispose = async (message: { cmd?: string }) => {
     reply({ cmd: "stack:disposed", error: String(error) });
   }
 };
-const reply = (message: object) =>
-  parentPort ? parentPort.postMessage(message) : process.send!(message);
 if (parentPort) parentPort.on("message", dispose);
 else process.on("message", dispose);
 

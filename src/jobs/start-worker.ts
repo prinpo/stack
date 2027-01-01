@@ -7,6 +7,7 @@ import { loadServerEnv } from "../env/server";
 import { assertStartupAllowed } from "../startup-guard";
 import { duration, exitOnShutdownTimeout } from "../timeouts";
 import { beforeDeadline, withCleanupDeadline } from "./deadline";
+import { WorkerResources } from "./resources";
 import { createWorkerRuntime } from "./runtime";
 
 export interface WorkerStartupContext {
@@ -39,7 +40,7 @@ export async function startJobsWorker<const Q extends QueueDefinitions>(
   const loadTimeout = duration(options.loadTimeoutMs ?? 10_000, "loadTimeoutMs");
   const check = process.env._STACK_JOBS_CHECK === "1";
   const controller = new AbortController();
-  const resources = new AsyncDisposableStack();
+  const resources = new WorkerResources();
   const context = { check, signal: controller.signal, resources };
   let closeRuntime: (() => Promise<void>) | undefined;
   let closing: Promise<void> | undefined;
@@ -50,12 +51,13 @@ export async function startJobsWorker<const Q extends QueueDefinitions>(
   // A signal can join an existing close. Only its original timer can force exit.
   const onCleanupTimeout = (budget: number, failures: readonly unknown[] = []) => {
     if (exitStatus === undefined) return;
-    for (const error of failures) console.error(error);
+    const errors = [...resources.pendingFailures, ...failures];
+    for (const error of errors) console.error(error);
     exitOnShutdownTimeout(
       "Jobs worker",
       budget,
       "worker drain and cleanup",
-      failures.length ? 1 : exitStatus,
+      errors.length ? 1 : exitStatus,
     );
   };
 
