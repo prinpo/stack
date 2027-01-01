@@ -89,6 +89,10 @@ async function publishRelease() {
   const release: Release = await Bun.file(metadataPath).json();
   if (
     release.runId !== process.env.GITHUB_RUN_ID ||
+    (release.channel !== "latest" && release.channel !== "nightly") ||
+    release.channel !== process.env.RELEASE_CHANNEL ||
+    release.source !== process.env.RELEASE_SOURCE ||
+    release.version !== process.env.RELEASE_VERSION ||
     !/^[a-f0-9]{40}$/.test(release.source) ||
     release.tag !== `v${release.version}`
   )
@@ -101,6 +105,9 @@ async function publishRelease() {
   const checksum = createHash("sha256").update(bytes).digest("hex");
   if ((await readFile(join(outputDir, "SHA256SUMS"), "utf8")) !== `${checksum}  ${filename}\n`)
     throw new Error("Release tarball checksum mismatch");
+  const manifest = JSON.parse(command(["tar", "-xOf", tarball, "package/package.json"], outputDir));
+  if (manifest.name !== "@prinpo/stack" || manifest.version !== release.version)
+    throw new Error(`Expected release tarball for @prinpo/stack@${release.version}`);
   const integrity = `sha512-${createHash("sha512").update(bytes).digest("base64")}`;
   const { registry, history, publishedVersions } = await releaseState();
   const action = publicationAction({

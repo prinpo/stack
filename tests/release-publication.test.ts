@@ -1,23 +1,36 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmod, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 
 import type { GitHubRelease } from "../scripts/release/github";
 
+import { command } from "../scripts/release/command";
 import { releaseTools } from "./test-utils/release";
 
 async function publication(
-  options: { channel?: "latest" | "nightly"; npmExit?: number; history?: GitHubRelease[] } = {},
+  options: {
+    channel?: "latest" | "nightly";
+    npmExit?: number;
+    history?: GitHubRelease[];
+    manifest?: { name?: string; version?: string };
+    expected?: { channel?: string; source?: string; version?: string };
+  } = {},
 ) {
   const directory = await releaseTools();
   try {
     const channel = options.channel ?? "nightly";
     const version = channel === "latest" ? "0.1.0" : "0.1.0-nightly.20261101.42";
     const filename = `prinpo-stack-${version}.tgz`;
-    const tarball = Buffer.from("the previously validated release tarball");
-    await writeFile(join(directory, filename), tarball);
+    const source = "a".repeat(40);
+    await mkdir(join(directory, "package"));
+    await writeFile(
+      join(directory, "package/package.json"),
+      JSON.stringify({ name: "@prinpo/stack", version, ...options.manifest }),
+    );
+    command(["tar", "-czf", filename, "package/package.json"], directory);
+    const tarball = await readFile(join(directory, filename));
     await writeFile(
       join(directory, "SHA256SUMS"),
       `${createHash("sha256").update(tarball).digest("hex")}  ${filename}\n`,
@@ -28,7 +41,7 @@ async function publication(
         channel,
         version,
         tag: `v${version}`,
-        source: "a".repeat(40),
+        source,
         runId: "123",
         nightlyTag: "v0.1.0-nightly.20261101.40",
       }),
@@ -83,6 +96,9 @@ globalThis.fetch = async (input, options = {}) => {
           SOURCE_DIR: directory,
           ARTIFACT_DIR: directory,
           GITHUB_RUN_ID: "123",
+          RELEASE_CHANNEL: options.expected?.channel ?? channel,
+          RELEASE_SOURCE: options.expected?.source ?? source,
+          RELEASE_VERSION: options.expected?.version ?? version,
           GITHUB_STEP_SUMMARY: summary,
           NPM_CALL: join(directory, "npm-called"),
           NPM_EXIT: String(options.npmExit ?? 0),
@@ -125,6 +141,34 @@ test.each(["nightly", "latest"] as const)(
       draft: false,
       make_latest: channel === "latest" ? "true" : "false",
     });
+  },
+);
+
+test.each([{ name: "@prinpo/workers-dashboard" }, { version: "0.1.0-nightly.20261101.41" }])(
+  "rejects a checksummed tarball containing the wrong manifest %j before publishing",
+  async (manifest) => {
+    const result = await publication({ manifest });
+    expect(result.status).not.toBe(0);
+    expect(result.output).toContain("Expected release tarball for @prinpo/stack@");
+    expect(result.npmCalled).toBe(false);
+    expect(result.refWritten).toBe(false);
+    expect(result.releaseUpdate).toBeNull();
+  },
+);
+
+test.each([
+  { source: "b".repeat(40) },
+  { version: "0.1.0-nightly.20261101.43" },
+  { channel: "latest" },
+])(
+  "rejects release metadata that differs from the workflow plan %j before publishing",
+  async (expected) => {
+    const result = await publication({ expected });
+    expect(result.status).not.toBe(0);
+    expect(result.output).toContain("Invalid release metadata");
+    expect(result.npmCalled).toBe(false);
+    expect(result.refWritten).toBe(false);
+    expect(result.releaseUpdate).toBeNull();
   },
 );
 

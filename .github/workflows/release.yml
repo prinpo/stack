@@ -135,6 +135,9 @@ jobs:
       - name: Publish the preserved package and finish its GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_CHANNEL: ${{ inputs.channel }}
+          RELEASE_SOURCE: ${{ needs.prepare.outputs.source }}
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
           # Publisher uses only the prepared tarball; it never installs Stack dependencies.
           SOURCE_DIR: ${{ github.workspace }}
         run: bun --no-env-file --no-install scripts/release/main.ts publish
