@@ -5,9 +5,8 @@ import type { CreateJobsOptions, JobsRuntime, QueueDefinitions } from "./types";
 
 import { loadServerEnv } from "../env/server";
 import { assertStartupAllowed } from "../startup-guard";
-import { duration, shutdownDeadline } from "../timeouts";
-import { JobsTimeoutError, beforeDeadline } from "./deadline";
-import { jobsCleanupTimeoutMs } from "./lifecycle";
+import { duration, exitOnShutdownTimeout } from "../timeouts";
+import { beforeDeadline, withCleanupDeadline } from "./deadline";
 import { createWorkerRuntime } from "./runtime";
 
 export interface WorkerStartupContext {
@@ -42,10 +41,23 @@ export async function startJobsWorker<const Q extends QueueDefinitions>(
   const controller = new AbortController();
   const resources = new AsyncDisposableStack();
   const context = { check, signal: controller.signal, resources };
-  let host: JobsRuntime<Q> | undefined;
   let closeRuntime: (() => Promise<void>) | undefined;
   let closing: Promise<void> | undefined;
   let stopping: Promise<never> | undefined;
+  let exitStatus: number | undefined;
+  let startupFailure: { error: unknown } | undefined;
+
+  // A signal can join an existing close. Only its original timer can force exit.
+  const onCleanupTimeout = (budget: number, failures: readonly unknown[] = []) => {
+    if (exitStatus === undefined) return;
+    for (const error of failures) console.error(error);
+    exitOnShutdownTimeout(
+      "Jobs worker",
+      budget,
+      "worker drain and cleanup",
+      failures.length ? 1 : exitStatus,
+    );
+  };
 
   const close = () => {
     if (closing) return closing;
@@ -54,35 +66,34 @@ export async function startJobsWorker<const Q extends QueueDefinitions>(
       process.off("SIGTERM", terminate);
       process.off("SIGINT", interrupt);
     });
-    if (!closeRuntime) controller.abort(new Error("Jobs loading was interrupted"));
     const cleanup = closeRuntime
       ? closeRuntime()
-      : beforeDeadline(
-          resources.disposeAsync(),
-          Date.now() + jobsCleanupTimeoutMs,
+      : withCleanupDeadline(
+          0,
           "loader cleanup",
+          () => {
+            controller.abort(new Error("Jobs loading was interrupted"));
+            return resources.disposeAsync();
+          },
+          onCleanupTimeout,
         );
     void cleanup.then(done.resolve, done.reject);
     return closing;
   };
 
   const stop = (status: number) => {
-    if (stopping) return;
-    const budget = (host?.state === "ready" ? host.shutdownTimeoutMs : 0) + jobsCleanupTimeoutMs;
-    const progress = { status, phase: "worker drain and cleanup" };
-    const deadline = shutdownDeadline("Jobs worker", budget, progress);
+    if (exitStatus !== undefined) return;
+    if (startupFailure) {
+      console.error(startupFailure.error);
+      status = 1;
+    }
+    exitStatus = status;
+    process.exitCode = status;
     // Never resume the application entry after an interrupted start. The
     // loader or a hook may still have outstanding handles and ignore abort.
     stopping = close().then(
       () => process.exit(status),
       (error) => {
-        // Cleanup can reach its own deadline before the host timer fires.
-        // Both must report the same phase and preserve the original exit status.
-        if (
-          error instanceof JobsTimeoutError &&
-          (error.operation === "cleanup" || error.operation === "loader cleanup")
-        )
-          deadline.expire();
         console.error(error);
         process.exit(1);
       },
@@ -103,7 +114,7 @@ export async function startJobsWorker<const Q extends QueueDefinitions>(
       controller.signal,
     );
     controller.signal.throwIfAborted();
-    host = createWorkerRuntime(
+    const host = createWorkerRuntime(
       jobs,
       check ? "check" : "worker",
       (error) => {
@@ -112,7 +123,13 @@ export async function startJobsWorker<const Q extends QueueDefinitions>(
         stop(1);
         return jobs.onError?.(error);
       },
-      { controller, resources, preflight: options.preflight, setup: options.setup },
+      {
+        controller,
+        resources,
+        preflight: options.preflight,
+        setup: options.setup,
+        host: { onCleanupTimeout },
+      },
     );
     closeRuntime = host.close.bind(host);
     host.close = close;
@@ -127,7 +144,15 @@ export async function startJobsWorker<const Q extends QueueDefinitions>(
     return host;
   } catch (error) {
     if (stopping) return stopping;
-    await close();
+    if (closing) throw error;
+    // A signal during disposal takes over process exit but must keep the failure.
+    startupFailure = { error };
+    try {
+      await close();
+    } catch (cleanupError) {
+      if (stopping) return stopping;
+      throw new AggregateError([error, cleanupError], "Jobs startup and cleanup failed");
+    }
     if (stopping) return stopping;
     throw error;
   }

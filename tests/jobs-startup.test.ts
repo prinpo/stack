@@ -203,6 +203,43 @@ test("interrupting environment loading skips the application loader", () => {
   expect(result.stdout).toBe("");
 });
 
+test.each(["cleanup", "loader cleanup"])(
+  "an application JobsTimeoutError for %s is a loader disposal failure",
+  (operation) => {
+    const result = runWorker(`
+      import { JobsTimeoutError } from "@prinpo/stack/jobs";
+      await startJobsWorker(async ({ resources }) => {
+        resources.defer(() => { throw new JobsTimeoutError(${JSON.stringify(operation)}); });
+        process.kill(process.pid, "SIGTERM");
+        await new Promise(() => {});
+      });
+    `);
+    expect(result.status, result.stderr).toBe(1);
+    expect(result.stderr).toContain(`Jobs ${operation} timeout`);
+    expect(result.stderr).not.toContain("shutdown timed out");
+    expect(result.stdout).toBe("");
+  },
+);
+
+test.each(["loader", "preflight"])(
+  "a signal during cleanup preserves an earlier %s failure",
+  (phase) => {
+    const result = runWorker(`
+      await startJobsWorker(async ({ resources }) => {
+        resources.defer(async () => {
+          process.emit("SIGTERM");
+          console.log("disposed");
+        });
+        if (${phase === "loader"}) throw new Error("loader failed first");
+        return { jobs: { queues: { work: defineQueue(name, {jobs:{}}) }, connection } };
+      }, {preflight() { throw new Error("preflight failed first"); }});
+    `);
+    expect(result.status, result.stderr).toBe(1);
+    expect(result.stderr).toContain(`${phase} failed first`);
+    expect(result.stdout.trim()).toBe("disposed");
+  },
+);
+
 test("a signal during check cleanup awaits disposal exactly once and wins over success", () => {
   const result = runWorker(
     `
@@ -221,26 +258,37 @@ test("a signal during check cleanup awaits disposal exactly once and wins over s
   expect(result.stdout.trim().split("\n")).toEqual(["Jobs ready: work", "closed"]);
 });
 
-test("a signal during stuck check cleanup preserves the worker deadline diagnostic", () => {
-  const result = runWorker(
-    `
-    await startJobsWorker(async ({resources}) => {
-      resources.defer(async () => {
-        // The runtime's cleanup deadline is already running when the host gets SIGTERM.
-        await Bun.sleep(100);
-        process.kill(process.pid, "SIGTERM");
-        await new Promise(() => {});
+test.each([0, undefined])(
+  "a signal during stuck check cleanup keeps the original deadline (grace %s)",
+  (shutdownTimeoutMs) => {
+    const result = runWorker(
+      `
+      await startJobsWorker(async ({resources}) => {
+        resources.defer(async () => {
+          process.kill(process.pid, "SIGTERM");
+          await new Promise(() => {});
+        });
+        return { jobs: { queues: { work: defineQueue(name, {jobs:{}}) }, connection, shutdownTimeoutMs: ${shutdownTimeoutMs} } };
+      }, {
+        preflight() {
+          // Observe the actual timer count without imposing a wall-clock tolerance on CI.
+          const schedule = globalThis.setTimeout;
+          globalThis.setTimeout = (callback, delay, ...args) => {
+            if (delay === 2500) console.log("deadline armed");
+            return schedule(callback, delay, ...args);
+          };
+        },
       });
-      return { jobs: { queues: { work: defineQueue(name, {jobs:{}}) }, connection, shutdownTimeoutMs: 0 } };
-    });
-  `,
-    true,
-  );
-  expect(result.status, result.stderr).toBe(143);
-  expect(result.stderr).toContain(
-    "Jobs worker shutdown timed out after 2500 ms (worker drain and cleanup)",
-  );
-});
+    `,
+      true,
+    );
+    expect(result.status, result.stderr).toBe(143);
+    expect(result.stdout.match(/deadline armed/g)).toHaveLength(1);
+    expect(result.stderr.trim()).toBe(
+      "Jobs worker shutdown timed out after 2500 ms (worker drain and cleanup)",
+    );
+  },
+);
 
 test.each(["drain", "cancel"])(
   "signal shutdown separates the host signal from attempt %s",

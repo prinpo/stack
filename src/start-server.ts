@@ -85,12 +85,12 @@ export async function startServer<App extends AnyElysia>(
     const progress = { status, phase: "waiting for application startup" };
     let deadline = application
       ? undefined
-      : shutdownDeadline("HTTP", 30_000 + jobsCleanupTimeoutMs, progress).timer;
+      : shutdownDeadline("HTTP", 30_000 + jobsCleanupTimeoutMs, progress);
     console.error(chalkStderr.red("Stopping..."));
     try {
       const app = await acquired.promise;
       clearTimeout(deadline);
-      deadline = shutdownDeadline("HTTP", budget(app), progress).timer;
+      deadline = shutdownDeadline("HTTP", budget(app), progress);
       await cleanup(app, progress);
     } finally {
       process.exitCode = progress.status;

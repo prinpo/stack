@@ -9,12 +9,14 @@ import {
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { type Socket, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 
 import { createWorkerRuntime } from "../src/jobs/runtime";
 import { createTestDirectory } from "./test-utils/directory";
+import { listenOnTestPort } from "./test-utils/port";
 import { type TestRedis, testRedis } from "./test-utils/redis";
 
 let redis: TestRedis;
@@ -242,6 +244,62 @@ test.each(["start", "worker"] as const)(
   },
   30_000,
 );
+
+test("a worker deadline kills the sandbox process even if its disposer hangs", async () => {
+  const cwd = await createTestDirectory("jobs-stuck-disposer");
+  // Observe the sandbox independently of the host. A killed process releases
+  // its socket even in a container whose PID 1 has not reaped it yet.
+  let sandbox: Socket | undefined;
+  await using listener = createServer((socket) => {
+    sandbox = socket;
+  });
+  const port = await listenOnTestPort(listener);
+  try {
+    await writeFile(
+      join(cwd, "queue.ts"),
+      `
+      import { once } from "node:events";
+      import { createConnection } from "node:net";
+      import { defineJob, defineQueue, z } from "@prinpo/stack/jobs";
+      export default defineQueue("${crypto.randomUUID()}", {
+        module: import.meta.url, worker: { sandbox: "process" },
+        jobs: { echo: defineJob({ input: z.string(), async load(resources) {
+          resources.defer(async () => {
+            const socket = createConnection(${port}, "127.0.0.1");
+            await once(socket, "close");
+            process.exit(1); // The test closed its end to clean up a surviving child.
+          });
+          return job => job.data;
+        } }) },
+      });
+    `,
+    );
+    await writeFile(
+      join(cwd, "worker.ts"),
+      `
+      import { startJobsWorker } from "@prinpo/stack/jobs";
+      import work from "./queue";
+      await startJobsWorker(async () => ({ jobs: {
+        queues: { work }, connection: ${JSON.stringify(redis.connection)}, shutdownTimeoutMs: 0,
+      }}));
+      process.kill(process.pid, "SIGTERM");
+    `,
+    );
+    const worker = Bun.spawn(["bun", "--no-env-file", "worker.ts"], {
+      cwd,
+      stderr: "pipe",
+      timeout: 6000,
+      killSignal: "SIGKILL",
+    });
+    const [status, stderr] = await Promise.all([worker.exited, new Response(worker.stderr).text()]);
+    expect(status, stderr).toBe(143);
+    expect(stderr).toContain("Jobs worker shutdown timed out after 2500 ms");
+    await expect.poll(() => sandbox?.destroyed).toBe(true);
+  } finally {
+    sandbox?.destroy();
+    await rm(cwd, { recursive: true, force: true });
+  }
+}, 10_000);
 
 test.each([false, true])(
   "shutdown force-stops a noncooperative sandbox with useWorkerThreads=%s",

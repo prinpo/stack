@@ -376,6 +376,74 @@ test("a signal during application loading waits for the acquired Jobs cleanup bu
   expect(result.stderr).not.toContain("timed out");
 });
 
+test("a signal joining an explicit worker close keeps its original grace and exit status", () => {
+  const result = runHost(`
+    import { startJobsWorker, defineQueue } from "@prinpo/stack/jobs";
+    const queues = { work: defineQueue(crypto.randomUUID(), { jobs: {} }) };
+    const runtime = await startJobsWorker(async ({ resources }) => {
+      resources.defer(() => {
+        process.emit("SIGINT");
+        process.exitCode = 1;
+        return new Promise(() => {});
+      });
+      return { jobs: { queues, connection, shutdownTimeoutMs: 150 } };
+    });
+    await runtime.close();
+  `);
+  expect(result.status, result.stderr).toBe(130);
+  expect(result.stderr.trim()).toBe(
+    "Jobs worker shutdown timed out after 2650 ms (worker drain and cleanup)",
+  );
+});
+
+test("standalone producer cleanup caps the maximum budget and rejects without exiting", () => {
+  const result = runHost(`
+    import { createJobs, defineQueue } from "@prinpo/stack/jobs";
+    const queues = { work: defineQueue(crypto.randomUUID(), { jobs: {} }) };
+    const runtime = createJobs({ queues, connection, shutdownTimeoutMs: 2_147_483_647 });
+    await runtime.start();
+    runtime.native("work").queue.close = () => new Promise(() => {});
+    // Advance the maximum timer instead of waiting nearly 25 days.
+    const schedule = globalThis.setTimeout;
+    globalThis.setTimeout = (callback, delay, ...args) => {
+      if (delay >= 2_147_483_647) {
+        console.log(delay);
+        delay = 0;
+      }
+      return schedule(callback, delay, ...args);
+    };
+    try {
+      await runtime.close();
+    } catch (error) {
+      console.log(error.name, error.operation, runtime.state);
+    }
+  `);
+  expect(result.status, result.stderr).toBe(0);
+  expect(result.stdout.trim().split("\n")).toEqual([
+    "2147483647",
+    "JobsTimeoutError cleanup closed",
+  ]);
+  expect(result.stderr).not.toContain("shutdown timed out");
+});
+
+test("a hung queue cannot mask a concurrent application cleanup failure", () => {
+  const result = runHost(`
+    import { startJobsWorker, Worker, defineQueue, JobsTimeoutError } from "@prinpo/stack/jobs";
+    Worker.prototype.close = () => new Promise(() => {});
+    await startJobsWorker(async ({ resources }) => {
+      resources.defer(() => { throw new JobsTimeoutError("cleanup"); });
+      return { jobs: {
+        queues: { work: defineQueue(crypto.randomUUID(), { jobs: {} }) },
+        connection, shutdownTimeoutMs: 0,
+      }};
+    });
+    process.kill(process.pid, "SIGTERM");
+  `);
+  expect(result.status, result.stderr).toBe(1);
+  expect(result.stderr).toContain("Jobs cleanup timeout");
+  expect(result.stderr).toContain("Jobs worker shutdown timed out after 2500 ms");
+});
+
 test("a worker deadline preserves fatal status even if onError changes the exit code", () => {
   const result = runHost(`
     import {Worker, startJobsWorker, defineQueue} from "@prinpo/stack/jobs";
@@ -388,8 +456,9 @@ test("a worker deadline preserves fatal status even if onError changes the exit 
   `);
   expect(result.status, result.stderr).toBe(1);
   expect(result.stderr).toContain("consumer failed");
-  expect(result.stderr).toContain("Jobs worker shutdown timed out");
-  expect(result.stderr).toContain("worker drain and cleanup");
+  expect(result.stderr.match(/Jobs worker shutdown timed out.*/g)).toEqual([
+    "Jobs worker shutdown timed out after 2500 ms (worker drain and cleanup)",
+  ]);
 });
 
 test.each(["reject", "return"])(

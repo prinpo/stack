@@ -6,6 +6,11 @@ export function duration(value: number, name: string, allowZero = false) {
   return value;
 }
 
+export function exitOnShutdownTimeout(host: string, budget: number, phase: string, status: number) {
+  console.error(`${host} shutdown timed out after ${budget} ms (${phase})`);
+  process.exit(status);
+}
+
 /** Keep cleanup alive until it settles. Unref afterwards to bound leftover handles. */
 export function shutdownDeadline(
   host: string,
@@ -14,9 +19,12 @@ export function shutdownDeadline(
 ) {
   const budget = Math.min(2_147_483_647, timeoutMs);
   process.exitCode = shutdown.status;
-  const expire = () => {
-    console.error(`${host} shutdown timed out after ${budget} ms (${shutdown.phase})`);
-    process.exit(process.exitCode === 1 ? 1 : shutdown.status);
-  };
-  return { timer: setTimeout(expire, budget), expire };
+  return setTimeout(() => {
+    exitOnShutdownTimeout(
+      host,
+      budget,
+      shutdown.phase,
+      process.exitCode === 1 ? 1 : shutdown.status,
+    );
+  }, budget);
 }
