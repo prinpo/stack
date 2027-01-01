@@ -15,6 +15,12 @@ The version in `packages/stack/package.json` records the **last stable release**
 
 Nightlies never run on a schedule. Every release request validates a tarball and proceeds to npm publication; there is no prepare-only mode. The UTC date comes from the workflow run's creation time; the final number is GitHub's workflow run number, preserved across job retries. Both channels share a concurrency group, and an active run is never cancelled by a newer request. GitHub may replace an older pending request when several runs queue; check the Actions page before assuming a queued release will execute. Manually pushed tags do not publish.
 
+## Release boundaries
+
+The Release workflow publishes only `@prinpo/stack`. It verifies the preserved archive's checksum and package identity against the prepared run, source, channel and version. The site has its own [stable documentation pin](../apps/site/README.md) and deployment origin. Refresh that pin after publication.
+
+The [dashboard archive and image](../packages/workers-dashboard/README.md#build-and-validate-version-010-locally) have independent versions. CI validates both from one tarball. No automatic dashboard publication is configured. Before a first release, confirm the npm scope and image registry permissions. Preserve the tested tarball, its SHA-256 sum and the pushed image digest. Reserve `workers-dashboard-v<version>` tags and keep any dashboard GitHub Release off the repository's latest channel with `make_latest=false`. Roll back the service by redeploying a known image digest or reinstalling the previous tarball.
+
 ## Qualify the packed deployment
 
 The shared package validator runs for both the nightly and the final version rebuilt from the selected nightly. It also runs locally with `bun run package:check`. The smoke test uses a nightly-shaped version. A locally packed release candidate can use the same validator without creating an npm channel or publishing anything.

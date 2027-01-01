@@ -10,6 +10,6 @@ Use the [glossary](../../GLOSSARY.md) for terminology. Open only the relevant nu
 - Database — 0016, 0018, 0028, 0031
 - Auth and email — 0020, 0021, 0033
 - Initializer and workspaces — 0022, 0029, 0030
-- Jobs and workers — 0023–0024, 0034
+- Jobs and workers — 0023–0024, 0034–0035
 - Localization — 0025–0027
 - Static generation, hydration and SEO — 0036

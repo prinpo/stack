@@ -111,3 +111,24 @@ bun --no-env-file scripts/release/container.ts
 ```
 
 Require the no-script site crawl, Chromium hydration and interaction checks, dashboard npm, proxy and image tests in CI before declaring the milestone complete. Use a Docker-capable isolated runner for service checks. Record their commands, versions, artifact hashes, browser results and known limitations with the integrated commit. Keep the existing published versions available for rollback. The milestone ends with tested local artifacts and a release recommendation. It does not publish or deploy them.
+
+## Integrated verification on 2027-01-01
+
+Implementation through `3864d46` is based on `ff97131`. The workspace migration landed first. The dashboard was ready before the renderer, so its independent distribution checks ran next. The renderer and site followed. Independent reviews led to checks for mismatched release packages, expired proxy sessions, missing path parameters, search-dependent redirects and accidental use of workspace guides in a stable build.
+
+Tested locally on Linux x64 with Bun 1.5.0, Vite+ 1.12.0 and Chromium 159.0.8154.112. A fresh source archive passed frozen installation, workspace Doctor, initializer and database export checks, Vite+ checks, the full-stack example check and build, and the test suites above. After correcting path comments and license ordering, repeated tarball builds matched across directories. The installed package, integration, browser and service checks passed again.
+
+- 940 fast tests, 414 integrations and 2 packed-consumer smoke tests passed. Required services used disposable PostgreSQL and Redis. The non-root app and database images measured 476,621,978 and 476,734,818 bytes. Migrations, HTTP and the worker passed.
+- `bun run site:check` passed 9 tests per edition. Chromium with scripts disabled verified all 28 stable and 29 preview documents, all 27 and 28 corresponding Markdown sources, internal links and fragments, sitemap membership, canonical URLs, indexing policy and a missing page. With scripts enabled it verified the demo, clipboard feedback, keyboard search, history navigation, mobile guide navigation and hydration. The stable main entry was 121.80 kB gzipped. The search module loads separately. See [the rendering comparison](../research/static-generation.md).
+- The [dashboard build and validation commands](../../packages/workers-dashboard/README.md#build-and-validate-version-010-locally) passed against Redis 7.2, BullMQ 6.9.11 and a Stack worker. The installed executable and image used the same archive. Tests simulated upstream proxy headers and sign-in responses. No external identity provider was configured.
+- The [stable documentation fixture](../../apps/site/README.md) has an isolated lockfile outside workspace resolution. The published package and the workspace share the same name and recorded version. Bun can otherwise select workspace content or replace the development CLI.
+
+Local artifact identities follow. The Stack tarball uses the last recorded version for local checks and contains unreleased changes. It must never be substituted for the published 0.2.0 archive.
+
+| Artifact                        | SHA-256                                                            |
+| ------------------------------- | ------------------------------------------------------------------ |
+| Local Stack validation tarball  | `4cd052afec10308eec8714001f92b1b8a159b7a58711a16b81226eff1ad7b702` |
+| Workers dashboard 0.1.0 tarball | `e1d2397f7825678731bbee6f66865933ed7f6d2337af736906ff5e70d56f24b4` |
+| Local dashboard image ID        | `a3b3b8f5e4b2498573c48d033b3a23881d24d00986780ae334c9c6aab08fc6c3` |
+
+Run hosted CI before merging. Cut a new nightly from the merged source and exercise the existing applications before promotion. Configure the site origin before an indexable deployment. Dashboard distribution requires separate publisher and registry verification. No package, image or site was published.

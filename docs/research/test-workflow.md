@@ -80,6 +80,12 @@ This inventory covers the current subprocess test files, subprocess helpers, and
 
 I used the installed Vitest selector to check individual inputs without executing their suites. Examples that selected zero files included `src/cli/main.ts`, `src/cli/docker.ts`, the initializer's Zed settings, `src/env/.env.schema`, `scripts/probe-varlock.ts`, the browser-log preload, the Jobs Block sandbox entry point, example notes and environment routes, example auth/jobs SQL migrations, `scripts/release/main.ts`, `scripts/release/finalize.ts`, and `docs/consumer/README.md`. Partial results occurred too. `src/vite.ts` selected the ordinary Vite test and missed the isolated Vite cleanup, environment build probe, and browser-log dev tests. `src/env/server.ts` selected 34 files and missed all five environment suites listed above. The initializer's `vite.config.txt` selected all 69 files because its name matches the default config trigger.
 
+### Additional workspace checks
+
+- Changes to generation or serving need `packages/stack/tests/static-paths.test.ts`, `packages/stack/tests/static-generation.test.ts` and `tests/package-release.test.ts`. Run `bun run site:check` for the [real site](../../apps/site/README.md), including edition checks, Chromium navigation and a crawl without scripts.
+- After editing the dashboard, refresh embedded files with `bun run dashboard:build`. Run `packages/workers-dashboard/dashboard-ui.test.ts`, the Stack jobs suites and the [standalone service checks](../../packages/workers-dashboard/README.md#build-and-validate-version-010-locally). The latter install a packaged executable, start Redis and exercise the same artifact in Docker.
+- The root Vitest projects and `test:changed` cover framework and repository suites. The site and dashboard distribution checks run as separate CI jobs.
+
 ### Adopted workflow
 
 - **Edit loop.** Run a known test file with `bun --bun vp test run <file>` and add `-t '<name>'` to filter to a case. Run `bun run test` before local handoff. It runs the `stack`, `i18n-browser`, and `eden-query` projects with eight workers. Use `bun run test:integration` and `bun run test:smoke` for the heavier groups. This follows T3 Code's focused-test guidance. [Stack agent instructions](../../AGENTS.md#local-tests), [T3 Code agent guidance](https://github.com/pingdotgg/t3code/blob/8213d1dda2070544694e53cff1a16783279e2122/AGENTS.md#L78-L84)
