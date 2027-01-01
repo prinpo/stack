@@ -1,7 +1,7 @@
-import { z } from "@prinpo/stack/forms/zod";
+import { z } from "zod";
 
-import { operations } from "../operations";
-import { maxPages, ranges } from "../pagination";
+import { maxPages, ranges } from "./limits";
+import { operations } from "./operations";
 import { states } from "./queries";
 
 const jobId = z
@@ -14,6 +14,7 @@ const jobId = z
 export const snapshotQuery = z
   .object({
     queue: z.coerce.number().int().nonnegative().default(0),
+    scope: z.string().length(64).optional(),
     page: z.coerce.number().int().min(0).lt(maxPages).default(0),
     range: z.enum(ranges).default("1h"),
     id: jobId.optional(),

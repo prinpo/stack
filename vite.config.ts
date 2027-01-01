@@ -15,7 +15,11 @@ export default defineConfig({
       {
         test: {
           name: "stack",
-          include: ["tests/**/*.test.ts", "packages/stack/tests/**/*.test.{ts,tsx}"],
+          include: [
+            "tests/**/*.test.ts",
+            "packages/stack/tests/**/*.test.{ts,tsx}",
+            "packages/workers-dashboard/*.test.ts",
+          ],
           exclude: [
             "packages/stack/tests/eden-query/**",
             "packages/stack/tests/i18n-*.test.tsx",

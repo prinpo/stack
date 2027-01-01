@@ -1,10 +1,11 @@
 import type { RedisClient } from "bun";
 
+import { readWorkerLeases } from "@prinpo/stack/jobs/observer";
+
 import type { DashboardStore } from "./store";
 import type { Selection } from "./validation";
 
-import { readWorkerLeases } from "../../../jobs/worker-identity";
-import { pageSize, rangeMinutes } from "../pagination";
+import { pageSize, rangeMinutes } from "./limits";
 import {
   type State,
   bucketCount,
@@ -41,25 +42,31 @@ function decode(value: string | null): unknown {
   }
 }
 
-function progress(raw: string | null) {
+// Native progress may be arbitrary JSON. Expose useful scalars and the shape
+// of opaque updates without disclosing arbitrary strings or object properties.
+function progress(raw: string | null, stack: boolean) {
   const value = decode(raw);
-  if (value === undefined || value === 0) return { phase: "processing", percent: 0 };
+  if (value === undefined) return null;
+  if (typeof value === "boolean") return { phase: String(value), percent: null };
+  if (typeof value === "string") return { phase: "Text update hidden", percent: null };
+  if (typeof value === "number" && Number.isFinite(value))
+    return value >= 0 && value <= 100
+      ? { phase: stack ? "processing" : "Progress", percent: value }
+      : { phase: String(value), percent: null };
+  if (!value || typeof value !== "object") return null;
   if (
-    typeof value !== "object" ||
-    !value ||
     !("percent" in value) ||
     typeof value.percent !== "number" ||
-    value.percent < 0 ||
-    value.percent > 100
+    !(value.percent >= 0 && value.percent <= 100)
   )
-    return null;
+    return { phase: "Structured update hidden", percent: null };
   return {
-    phase: "phase" in value && typeof value.phase === "string" ? value.phase : "processing",
+    phase: stack && "phase" in value && typeof value.phase === "string" ? value.phase : "Progress",
     percent: value.percent,
   };
 }
 
-function summary(id: string, state: State | "unknown", row: (string | null)[]) {
+function summary(stack: boolean, id: string, state: State | "unknown", row: (string | null)[]) {
   const options = decode(row[8]);
   const attempts =
     options && typeof options === "object" && "attempts" in options ? options.attempts : undefined;
@@ -73,12 +80,12 @@ function summary(id: string, state: State | "unknown", row: (string | null)[]) {
     attemptsStarted: Number(row[4]),
     attemptsMade: Number(row[5]),
     stalls: Number(row[6]),
-    progress: progress(row[7]),
+    progress: progress(row[7], stack),
     attempts: typeof attempts === "number" ? attempts || 1 : null,
     priority: Number(row[9]),
     delay: Number(row[10]),
     worker: row[11],
-    held: state === "delayed" && row.at(-1) === "held",
+    held: stack && state === "delayed" && row.at(-1) === "held",
   };
 }
 
@@ -108,9 +115,10 @@ async function readSnapshot(
     buckets: [number, number][],
     durations: number[],
     intervalTotal: number | null,
-    heldCount: number,
+    heldCount: number | null,
   ];
   const selected = registry[query.queue];
+  const stack = selected.telemetry === "stack";
   const range = query.range;
   const time = Date.now();
   const width = (rangeMinutes[range] * 60_000) / bucketCount;
@@ -133,8 +141,10 @@ async function readSnapshot(
     ],
   ] = await Promise.all([
     Promise.all(
-      registry.map(({ name }, index) =>
-        readWorkerLeases(client, queueKey(name), index === query.queue),
+      registry.map(({ name, telemetry }, index) =>
+        telemetry === "native"
+          ? Promise.resolve(null)
+          : readWorkerLeases(client, queueKey(name), index === query.queue),
       ),
     ),
     read<[number, Fields[]]>(schedules, [queueKey(selected.name) + "repeat"]).catch(() => null),
@@ -163,24 +173,27 @@ async function readSnapshot(
       State,
       number
     >;
+    const leases = workers[index];
+    // In a mixed fleet an empty lease index says nothing about native consumers.
+    const known = queue.telemetry === "stack" || !!leases?.count;
     return {
       ...queue,
       totals,
       paused: !!values[states.length],
       oldestWaiting: values[states.length + 1] ?? null,
-      workerCount: workers[index]?.count ?? null,
-      workers: index === query.queue ? (workers[index]?.workers ?? null) : null,
+      workerCount: known ? (leases?.count ?? null) : null,
+      workers: known && index === query.queue ? (leases?.workers ?? null) : null,
     };
   });
-  const jobs = page.map(([id, index, fields]) => summary(id, states[index - 1], fields));
+  const jobs = page.map(([id, index, fields]) => summary(stack, id, states[index - 1], fields));
   function detail(id: string) {
-    const job = summary(id, states[position - 1] ?? "unknown", row);
+    const job = summary(stack, id, states[position - 1] ?? "unknown", row);
     return {
       ...job,
       events: events.map(([key, event, data]) => ({
         time: Number(key.split("-")[0]),
         event,
-        progress: data ? progress(data) : null,
+        progress: data ? progress(data, stack) : null,
       })),
       payload: payloads
         ? {
@@ -231,7 +244,16 @@ async function readSnapshot(
       limit: Number(limit) || null,
     })),
   };
-  return { queues, jobs, job, time, activity, interval, heldCount, schedulers };
+  return {
+    queues,
+    jobs,
+    job,
+    time,
+    activity,
+    interval,
+    heldCount: stack ? heldCount : null,
+    schedulers,
+  };
 }
 
 export async function inspect(store: DashboardStore, payloads: boolean, query: Selection) {

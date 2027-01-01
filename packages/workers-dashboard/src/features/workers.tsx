@@ -42,6 +42,13 @@ export function Workers({
   index: number;
   now: number;
 }) {
+  if (queue.telemetry === "native")
+    return (
+      <Blank
+        title="Worker count unknown"
+        hint="Native BullMQ workers do not publish Stack heartbeats. Inspect active jobs and recent outcomes for activity."
+      />
+    );
   type Worker = NonNullable<Queue["workers"]>[number];
   const recent = new Map<string, { worker: Worker; lastSeen: number }>();
   for (const sample of samples.toReversed()) {

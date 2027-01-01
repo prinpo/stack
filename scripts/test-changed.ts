@@ -13,7 +13,6 @@ const cliTests = [
   "database",
   "database-diagnostics",
   "jobs-dashboard",
-  "jobs-dashboard-ui",
   "jobs-lifecycle",
   "jobs-workers",
   "runtime-entries",

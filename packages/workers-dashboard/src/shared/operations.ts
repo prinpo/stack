@@ -1,4 +1,4 @@
-import type { State } from "./server/queries";
+import type { State } from "./queries";
 
 export const operations = [
   "pause",

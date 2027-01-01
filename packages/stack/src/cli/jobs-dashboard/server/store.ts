@@ -1,8 +1,5 @@
 import type { CreateJobsOptions, QueueDefinitions, RedisOptions } from "@prinpo/stack/jobs";
 
-import { RedisClient } from "bun";
-
-import { beforeDeadline } from "../../../jobs/deadline";
 import { redisUrl } from "../../../jobs/redis-url";
 import { describeQueues } from "./registry";
 
@@ -52,29 +49,3 @@ export function dashboardStore(jobs: CreateJobsOptions<QueueDefinitions>, remote
   };
 }
 export type DashboardStore = ReturnType<typeof dashboardStore>;
-
-// Inspection must never create a producer or reconnect after the request ends.
-export function connect(target: DashboardStore["target"]) {
-  return new RedisClient(target.url, {
-    tls: target.tls,
-    autoReconnect: false,
-    maxRetries: 0,
-    connectionTimeout: 2500,
-  });
-}
-
-export async function readRedis<T>(
-  store: DashboardStore,
-  read: (client: RedisClient) => Promise<T>,
-) {
-  const client = connect(store.target);
-  try {
-    return await beforeDeadline(
-      client.connect().then(() => read(client)),
-      Date.now() + 5000,
-      "dashboard read",
-    );
-  } finally {
-    client.close();
-  }
-}

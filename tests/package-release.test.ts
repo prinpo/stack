@@ -55,6 +55,9 @@ test("a nightly tarball works in installed consumers and relocated workspace dep
     ])
       expect(manifest).not.toHaveProperty(field);
     expect(files).toContain("package/LICENSE");
+    expect(files).toContain("package/src/generated/dashboard/THIRD_PARTY_LICENSES");
+    expect(files).not.toContain("package/src/generated/dashboard.js");
+    expect(files).not.toContain("package/src/generated/dashboard/workers-dashboard.js");
     expect(files.some((file) => /^package\/(tests|scripts|packages|examples)\//.test(file))).toBe(
       false,
     );
@@ -138,7 +141,12 @@ async function checkStandaloneMail(tarball: string) {
     command(["./node_modules/.bin/stack", "build", "--standalone"], app, env);
     await rename(join(app, "dist/standalone"), deployed);
     await rm(app, { recursive: true });
-    for (const asset of ["cli/jobs-dashboard", "generated/dashboard.js", "generated/dashboard.css"])
+    for (const asset of [
+      "cli/jobs-dashboard",
+      "generated/dashboard",
+      "generated/dashboard.js",
+      "generated/dashboard.css",
+    ])
       expect(existsSync(join(deployed, "node_modules/@prinpo/stack/src", asset))).toBe(false);
     command(["./node_modules/.bin/stack", "verify", "--standalone"], deployed, env);
     const server = await inbox();

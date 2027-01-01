@@ -33,6 +33,7 @@ export function describeQueues(queues: QueueDefinitions) {
       throw new Error("Invalid queue registry. Use defineQueue for each queue.");
     return {
       alias,
+      telemetry: "stack" as const,
       name: queue.name,
       concurrency: queue.worker?.concurrency ?? 1,
       execution: queue.worker?.sandbox ?? "inline",

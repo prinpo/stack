@@ -14,8 +14,7 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 
-import type { State } from "../client";
-
+import { type State, standalone } from "../client";
 import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -125,8 +124,8 @@ export function Dashboard() {
         </Sheet>
         <div className="brand">
           <img className="dark:hidden" src="/prinpo-light.svg" alt="Prinpo" />
-          <img className="hidden dark:block" src="/prinpo-dark.svg" alt="Prinpo" /> Stack{" "}
-          <span>/</span> <b>Workers</b>
+          <img className="hidden dark:block" src="/prinpo-dark.svg" alt="Prinpo" />{" "}
+          {standalone ? "Prinpo" : "Stack"} <span>/</span> <b>Workers</b>
         </div>
         {data?.redisUri && (
           <div className="redis-uri muted">
@@ -209,16 +208,18 @@ export function Dashboard() {
                       : queue.workerCount === null
                         ? "Unknown"
                         : count(queue.workerCount) +
-                          " worker" +
+                          (queue.telemetry === "mixed" ? " Stack heartbeat" : " worker") +
                           (queue.workerCount === 1 ? "" : "s")}
                   </Button>
                 </Hint>
-                <Hint label="Queue settings from the local registry. Deployed workers may differ.">
-                  <Button variant="ghost" size="sm" onClick={() => showTab("definitions")}>
-                    <Cpu />
-                    Concurrency {queue.concurrency} · {queue.execution}
-                  </Button>
-                </Hint>
+                {queue.definitions && (
+                  <Hint label="Queue settings from the local registry. Deployed workers may differ.">
+                    <Button variant="ghost" size="sm" onClick={() => showTab("definitions")}>
+                      <Cpu />
+                      Concurrency {queue.concurrency} · {queue.execution}
+                    </Button>
+                  </Hint>
+                )}
               </div>
             </div>
             <div className="overview">

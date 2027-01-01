@@ -57,8 +57,7 @@ function localFiles(source: string) {
 
 const dashboardFiles = new Set([
   join(import.meta.dir, "jobs-dashboard"),
-  join(import.meta.dir, "../generated/dashboard.js"),
-  join(import.meta.dir, "../generated/dashboard.css"),
+  join(import.meta.dir, "../generated/dashboard"),
 ]);
 
 function copy(

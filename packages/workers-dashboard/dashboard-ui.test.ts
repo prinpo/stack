@@ -3,8 +3,8 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { createElement } from "react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 
-import { ApiProvider, captureSession, queryClient } from "../src/cli/jobs-dashboard/client";
-import { Dashboard } from "../src/cli/jobs-dashboard/features/dashboard";
+import { ApiProvider, captureSession, queryClient } from "./src/client";
+import { Dashboard } from "./src/features/dashboard";
 
 function renderDashboard() {
   history.replaceState(null, "", "/#secret");
@@ -427,6 +427,44 @@ test("an expired session stops polling and leaves the last successful selection 
   expect(fetch).toHaveBeenCalledTimes(2);
 });
 
+function proxyLogin() {
+  return new Response("<html>Proxy login page</html>", {
+    headers: { "content-type": "text/html; charset=utf-8" },
+  });
+}
+
+test("a proxy login page on first load pauses polling until a snapshot is available", async () => {
+  const fetch = vi
+    .fn(async () => Response.json(snapshot))
+    .mockResolvedValueOnce(proxyLogin())
+    .mockResolvedValueOnce(proxyLogin());
+  vi.stubGlobal("fetch", fetch);
+  renderDashboard();
+  await screen.findByText(/access proxy, sign in and reload/);
+  expect(screen.getByText("Unable to connect")).toBeTruthy();
+  expect(document.body.textContent).not.toContain("Proxy login page");
+  fireEvent.click(await screen.findByLabelText("Resume automatic updates"));
+  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+  fireEvent.click(await screen.findByLabelText("Resume automatic updates"));
+  await screen.findByText("requeued");
+  expect(screen.queryByText("Unable to connect")).toBeNull();
+  expect(screen.getByLabelText("Pause automatic updates")).toBeTruthy();
+  expect(fetch).toHaveBeenCalledTimes(3);
+});
+
+test("a proxy login page during refresh keeps the last scoped snapshot and stops polling", async () => {
+  const fetch = vi.fn(async () => Response.json({ ...snapshot, scope: "production" }));
+  vi.stubGlobal("fetch", fetch);
+  renderDashboard();
+  await screen.findByText("requeued");
+  fetch.mockResolvedValueOnce(proxyLogin());
+  fireEvent.click(screen.getByLabelText("Refresh now"));
+  await screen.findByText(/Showing the last snapshot/);
+  await screen.findByLabelText("Resume automatic updates");
+  expect(screen.getByText("requeued")).toBeTruthy();
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
 test("a successful change refreshes the same job while automatic updates stay paused", async () => {
   let changed = false;
   const post = vi.fn();
@@ -486,4 +524,57 @@ test("schedule tab displays the selected queue's deployed intervals and cron tim
   expect(await screen.findByText(/export · daily/)).toBeTruthy();
   expect(screen.getByText(/0 2 \* \* \* · Europe\/Warsaw/)).toBeTruthy();
   expect(screen.getByText(/Every 500 ms/)).toBeTruthy();
+});
+
+test("the service leaves proxy credentials and the URL fragment alone", async () => {
+  vi.stubEnv("WORKERS_BUILD", "service");
+  vi.resetModules();
+  try {
+    history.replaceState(null, "", "/#proxy-state");
+    sessionStorage.setItem("stack-jobs", "unrelated");
+    const client = await import("./src/client");
+    client.captureSession();
+    expect(location.hash).toBe("#proxy-state");
+    expect(sessionStorage.getItem("stack-jobs")).toBe("unrelated");
+    const fetch = vi.fn(async (_url: string, _init: RequestInit) => Response.json(snapshot));
+    vi.stubGlobal("fetch", fetch);
+    await client.queryClient.fetchQuery(
+      client.eden.snapshot.get.queryOptions({ queue: 0, page: 0, range: "1h" }),
+    );
+    const [url, init] = fetch.mock.calls[0];
+    expect(new Headers(init.headers).has("authorization")).toBe(false);
+    expect(init.credentials).not.toBe("omit");
+    expect(url).not.toContain("proxy-state");
+    client.queryClient.clear();
+  } finally {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  }
+});
+
+test("native jobs show progress without local registry controls or a missing-worker warning", async () => {
+  const queue = {
+    ...snapshot.queues[0],
+    definitions: undefined,
+    concurrency: undefined,
+    telemetry: "native",
+    workerCount: null,
+    workers: null,
+    totals: { ...snapshot.queues[0].totals, wait: 2 },
+  };
+  const job = { ...snapshot.jobs[0], progress: { phase: "Progress", percent: 0 }, events: [] };
+  vi.stubGlobal("fetch", async () =>
+    Response.json({ ...snapshot, queues: [queue], jobs: [job], job }),
+  );
+  renderDashboard();
+  await screen.findByText("requeued");
+  expect(screen.getByText("0%")).toBeTruthy();
+  expect(screen.queryByText(/Definitions|Concurrency|No heartbeats/)).toBeNull();
+  fireEvent.click(screen.getByText("requeued"));
+  const dialog = await screen.findByRole("dialog");
+  expect(dialog.textContent).not.toMatch(/local|--payloads|Actions|Data & logs|2099/);
+  fireEvent.click(within(dialog).getByText("Close"));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  fireEvent.click(screen.getByRole("button", { name: "Workers unknown" }));
+  expect(await screen.findByText("Worker count unknown")).toBeTruthy();
 });

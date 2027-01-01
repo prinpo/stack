@@ -1,12 +1,12 @@
 import type { RedisOptions } from "bullmq";
 
+import { readWorkerLeases } from "@prinpo/stack/jobs/observer";
 import { RedisClient } from "bun";
 import { defineCommand, showUsage } from "citty";
 import { existsSync } from "node:fs";
 
 import { queueMetrics } from "../jobs/health";
 import { redisUrl } from "../jobs/redis-url";
-import { readWorkerLeases } from "../jobs/worker-identity";
 import { loadRegistry } from "./jobs-registry";
 import { profileArgs, takeOptions } from "./options";
 import { intro } from "./output";

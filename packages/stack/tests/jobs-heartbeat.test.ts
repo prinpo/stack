@@ -1,10 +1,10 @@
 import { createJobs, defineJob, defineQueue, z } from "@prinpo/stack/jobs";
+import { readWorkerLeases } from "@prinpo/stack/jobs/observer";
 import { RedisClient } from "bun";
 import { afterAll, beforeAll, expect, onTestFinished, test, vi } from "vite-plus/test";
 
 import { redisUrl } from "../src/jobs/redis-url";
 import { createWorkerRuntime } from "../src/jobs/runtime";
-import { readWorkerLeases } from "../src/jobs/worker-identity";
 import { type TestRedis, testRedis } from "./test-utils/redis";
 
 let redis: TestRedis;

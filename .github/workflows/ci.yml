@@ -22,3 +22,19 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup
       - uses: ./.github/actions/check
+  dashboard:
+    name: Dashboard package and image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Validate the same archive with npm, Docker, Redis and native BullMQ
+        working-directory: packages/workers-dashboard
+        run: |
+          version=$(bun -p 'require("./package.json").version')
+          bun run archive "$version"
+          docker build --build-arg VERSION="$version" -t "prinpo/workers-dashboard:$version" .
+          bun run validate "$version"

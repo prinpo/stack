@@ -7,14 +7,14 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 
-import type { Snapshot } from "../src/cli/jobs-dashboard/client";
-import type { App } from "../src/cli/jobs-dashboard/server/app";
+import type { App } from "../src/generated/dashboard/app";
 
 import { redisTarget } from "../src/cli/jobs-dashboard/server/store";
 import { createWorkerRuntime } from "../src/jobs/runtime";
 import { createTestDirectory, stackCli, stackRoot } from "./test-utils/directory";
 import { type TestRedis, testRedis } from "./test-utils/redis";
 
+type Snapshot = App["~Routes"]["snapshot"]["get"]["response"][200];
 const prefix = "dashboard-" + crypto.randomUUID();
 const queue = defineQueue("reports", {
   worker: { name: "report-worker" },

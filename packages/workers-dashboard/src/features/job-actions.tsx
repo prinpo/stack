@@ -12,7 +12,7 @@ import {
 import { useState } from "react";
 
 import { type Snapshot, eden } from "../client";
-import { type Operation, available } from "../operations";
+import { type Operation, available } from "../shared/operations";
 import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -99,7 +99,7 @@ export function JobActions({ data, job, index, onChange }: Controls & { job: Sel
         </AlertDescription>
       </Alert>
     );
-  if (!queue.definitions.some((d) => d.name === job.name))
+  if (!queue.definitions?.some((d) => d.name === job.name))
     return <p>No local definition for this job. Actions are unavailable.</p>;
   const options = available(job, data.payloads && !!job.payload?.inputVersion);
   if (!draft)

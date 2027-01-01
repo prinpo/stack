@@ -68,6 +68,7 @@ function Schedules({ schedulers }: Pick<Snapshot, "schedulers">) {
 }
 
 function Definitions({ queue }: { queue: Queue }) {
+  if (!queue.definitions) return null;
   return (
     <>
       <p className="note">
@@ -135,14 +136,17 @@ export function QueueTabs({
         <TabsList variant="line" aria-label="Queue views">
           <TabsTrigger value="jobs">Jobs</TabsTrigger>
           <TabsTrigger value="workers">
-            Workers <span>{queue.workerCount ?? "?"}</span>
+            {queue.telemetry === "mixed" ? "Stack heartbeats" : "Workers"}{" "}
+            <span>{queue.workerCount ?? "?"}</span>
           </TabsTrigger>
           <TabsTrigger value="schedules">
             Schedules <span>{data.schedulers?.total ?? "?"}</span>
           </TabsTrigger>
-          <TabsTrigger value="definitions">
-            Definitions <span>{queue.definitions.length}</span>
-          </TabsTrigger>
+          {queue.definitions && (
+            <TabsTrigger value="definitions">
+              Definitions <span>{queue.definitions.length}</span>
+            </TabsTrigger>
+          )}
         </TabsList>
         {tab === "jobs" && (
           <div className="filters">
@@ -223,16 +227,20 @@ export function QueueTabs({
       </div>
       <TabsContent value="jobs" id="rows">
         <div className="scope">
-          {state === "delayed" && (query.holds || data.heldCount > 0) && (
-            <Button
-              size="xs"
-              variant={query.holds ? "secondary" : "outline"}
-              aria-pressed={!!query.holds}
-              onClick={() => navigate({ ...query, holds: query.holds ? undefined : "1", page: 0 })}
-            >
-              On hold · {count(data.heldCount)} {query.holds && <X />}
-            </Button>
-          )}
+          {state === "delayed" &&
+            data.heldCount !== null &&
+            (query.holds || data.heldCount > 0) && (
+              <Button
+                size="xs"
+                variant={query.holds ? "secondary" : "outline"}
+                aria-pressed={!!query.holds}
+                onClick={() =>
+                  navigate({ ...query, holds: query.holds ? undefined : "1", page: 0 })
+                }
+              >
+                On hold · {count(data.heldCount)} {query.holds && <X />}
+              </Button>
+            )}
           {data.interval && (
             <Button
               aria-label="Clear time interval"
@@ -315,6 +323,12 @@ export function QueueTabs({
         </div>
       </TabsContent>
       <TabsContent value="workers">
+        {queue.telemetry === "mixed" && (
+          <p className="note">
+            Only Stack workers publish heartbeats. Native BullMQ workers can process jobs without
+            appearing here.
+          </p>
+        )}
         <Workers queue={queue} samples={samples} index={query.queue} now={data.time} />
       </TabsContent>
       <TabsContent value="schedules">

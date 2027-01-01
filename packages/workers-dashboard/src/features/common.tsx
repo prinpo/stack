@@ -77,8 +77,8 @@ export function Status({ state, held }: { state: Job["state"]; held: boolean }) 
 
 export function Progress({ job }: { job: Job }) {
   const step = job.progress;
-  if (!step || (!step.percent && step.phase === "processing"))
-    return <span className="muted">{step ? "No update" : "Unavailable"}</span>;
+  if (!step || step.percent === null)
+    return <span className="muted">{step?.phase ?? "No update"}</span>;
   return (
     <div className="progress" data-state={job.state}>
       <div className="flex justify-between gap-2">

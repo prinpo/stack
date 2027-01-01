@@ -1,4 +1,4 @@
-import { pageSize, sampleSize } from "../pagination";
+import { pageSize, sampleSize } from "./limits";
 
 // BullMQ 6 Redis layout. Deliberately avoid Queue (initializes metadata),
 // QueueEvents and the native getters that can run write-capable scripts.
@@ -146,7 +146,7 @@ for i = 1, ${states.length} do
   end
 end
 local delayed = KEYS[${states.indexOf("delayed") + 1}]
-local heldCount = 0
+local heldCount = false
 if redis.acl_check_cmd("ZCOUNT", delayed, 0, 0) then
   heldCount = redis.call("ZCOUNT", delayed, "${holdScore}", "${holdScore}")
 end

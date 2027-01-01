@@ -10,6 +10,8 @@ related:
 
 # Jobs dashboard
 
+For a shared, read-only view over native BullMQ or Stack queues, see the [Workers dashboard service](https://github.com/prinpo/stack/tree/main/packages/workers-dashboard). Its Bun executable and Docker image use an explicit queue allowlist and a Redis secret. Operators must protect the service with network controls and an authenticating proxy. The service never loads the local registry or enables CLI actions.
+
 If you [start the dashboard with dev or preview](jobs-dashboard.md#start-with-dev-or-preview), open the private link printed under `[dashboard]`. For a separate read-only session, run the following command from the source application root. The dashboard needs Redis. The application and worker can be offline.
 
 ```sh

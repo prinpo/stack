@@ -1,12 +1,13 @@
 import { Job, Queue, createBunRedisClient } from "@prinpo/stack/jobs";
 
-import type { Action } from "./validation";
+import type { Action } from "../../../generated/dashboard/validation";
+import type { DashboardStore } from "./store";
 
+import { available } from "../../../generated/dashboard/operations";
+import { holdScore, holdUntil } from "../../../generated/dashboard/queries";
+import { connect, readRedis } from "../../../generated/dashboard/store";
 import { submissionOptions } from "../../../jobs/definitions";
 import { validateInput } from "../../../jobs/validation";
-import { available } from "../operations";
-import { holdScore, holdUntil } from "./queries";
-import { type DashboardStore, connect, readRedis } from "./store";
 
 // Verify just the selected job without fetching payloads, logs or other queues.
 // Native BullMQ operations check their own source state again when they run.

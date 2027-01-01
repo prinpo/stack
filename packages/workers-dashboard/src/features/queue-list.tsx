@@ -48,7 +48,9 @@ export function QueueList({
                 ? blocked(q) || q.totals.active || q.totals.delayed
                   ? "No heartbeats"
                   : "Idle · No heartbeats"
-                : workers + " worker" + (workers === 1 ? "" : "s");
+                : workers +
+                  (q.telemetry === "mixed" ? " Stack heartbeat" : " worker") +
+                  (workers === 1 ? "" : "s");
           const age = q.oldestWaiting ? duration(data.time - q.oldestWaiting) : null;
           return (
             <div key={q.alias} className={cn("queue-entry", selected === i && "selected")}>

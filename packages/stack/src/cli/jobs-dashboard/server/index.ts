@@ -1,18 +1,11 @@
 import { listenLoopback } from "@prinpo/stack/server";
 import { randomBytes } from "node:crypto";
 
+import { cliApp } from "../../../generated/dashboard/app";
+import { headers, loadAssets } from "../../../generated/dashboard/assets";
 import { loadRegistry } from "../../jobs-registry";
-import { dashboardApp } from "./app";
+import { changeJob } from "./actions";
 import { dashboardStore } from "./store";
-
-const headers = {
-  "Cache-Control": "no-store",
-  "Referrer-Policy": "no-referrer",
-  "X-Content-Type-Options": "nosniff",
-  "Cross-Origin-Resource-Policy": "same-origin",
-  "Content-Security-Policy":
-    "default-src 'none'; img-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
-};
 
 export async function startDashboard({
   profile,
@@ -35,15 +28,10 @@ export async function startDashboard({
   const store = dashboardStore(jobs, remote);
   const { database, transport } = store.target;
   const token = randomBytes(32).toString("hex");
-  const app = dashboardApp(store, token, { profile, remote, payloads, actions }).headers(headers);
-  const asset = (file: string) => Bun.file(new URL("../" + file, import.meta.url)).text();
-  const assets = new Map([
-    ["/", [await asset("index.html"), "text/html"]],
-    ["/prinpo-light.svg", [await asset("prinpo-light.svg"), "image/svg+xml"]],
-    ["/prinpo-dark.svg", [await asset("prinpo-dark.svg"), "image/svg+xml"]],
-    ["/dashboard.css", [await asset("../../generated/dashboard.css"), "text/css"]],
-    ["/dashboard.js", [await asset("../../generated/dashboard.js"), "text/javascript"]],
-  ]);
+  const app = cliApp(store, token, { profile, remote, payloads, actions }, (body) =>
+    changeJob(store, payloads, body),
+  ).headers(headers);
+  const assets = await loadAssets(import.meta.dir + "/../../../generated/dashboard");
   const server = listenLoopback({
     port,
     maxRequestBodySize: actions ? 256 * 1024 : 1024,
