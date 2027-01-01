@@ -64,7 +64,9 @@ test("offline generation checks fail closed on additions, rebuilds, drops, ambig
   expect(check()).toMatchObject({ status: "drift", changes: ["create_table"], destructive: false });
   expect(existsSync(join(cwd, "migrations"))).toBe(false);
   expect(run("db", "generate", "--name", "initial").status).toBe(0);
-  const before = await readdir(join(cwd, "migrations"), { recursive: true });
+  const migrationPaths = async () =>
+    (await readdir(join(cwd, "migrations"), { recursive: true })).sort();
+  const before = await migrationPaths();
   expect(check(0)).toMatchObject({ status: "no_changes", ready: true });
   expect(json(0, "doctor", "--deep").database).toMatchObject({
     ownership: "managed",
@@ -103,7 +105,7 @@ test("offline generation checks fail closed on additions, rebuilds, drops, ambig
   await write("schema.ts", 'throw new Error("private-marker");');
   expect(check()).toMatchObject({ ready: false, status: "error" });
   expect(run("db", "generate", "--check", "--custom").status).toBe(1);
-  expect(await readdir(join(cwd, "migrations"), { recursive: true })).toEqual(before);
+  expect(await migrationPaths()).toEqual(before);
   expect(existsSync(join(cwd, "private-marker"))).toBe(false);
   await write("schema.ts", schema);
   const [folder] = await readdir(join(cwd, "migrations"));

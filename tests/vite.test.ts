@@ -192,7 +192,8 @@ test("additional routes follow each Portless session's private backend across re
       get: (path: string) => fetch(`http://${origin.host}:${origin.port}${path}`),
       async restart() {
         await backend.stop(true);
-        backend = start(2);
+        // Concurrent subprocess launches can briefly keep the old socket open.
+        backend = await vi.waitFor(() => start(2));
       },
     };
   }
