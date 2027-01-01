@@ -8,6 +8,8 @@ export async function generateVite(root: string) {
     target: "node",
     format: "esm",
     packages: "external",
+    // Bun otherwise includes the random staging directory in source-path comments.
+    minify: { whitespace: true },
   });
 }
 if (import.meta.main) await generateVite(resolve(import.meta.dir, ".."));

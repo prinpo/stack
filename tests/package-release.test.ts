@@ -33,6 +33,9 @@ test("a nightly tarball works in installed consumers and relocated workspace dep
   const output = await createTestDirectory("release-test");
   try {
     const tarball = await preparePackage(output, "0.1.0-nightly.20261101.42");
+    const checksum = await Bun.file(join(output, "SHA256SUMS")).text();
+    await preparePackage(output, "0.1.0-nightly.20261101.42");
+    expect(await Bun.file(join(output, "SHA256SUMS")).text()).toBe(checksum);
     const files = command(["tar", "-tzf", tarball], output).split("\n");
     const manifest = JSON.parse(command(["tar", "-xOf", tarball, "package/package.json"], output));
     expect(manifest).toMatchObject({
