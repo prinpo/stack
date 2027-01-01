@@ -221,6 +221,27 @@ test("a signal during check cleanup awaits disposal exactly once and wins over s
   expect(result.stdout.trim().split("\n")).toEqual(["Jobs ready: work", "closed"]);
 });
 
+test("a signal during stuck check cleanup preserves the worker deadline diagnostic", () => {
+  const result = runWorker(
+    `
+    await startJobsWorker(async ({resources}) => {
+      resources.defer(async () => {
+        // The runtime's cleanup deadline is already running when the host gets SIGTERM.
+        await Bun.sleep(100);
+        process.kill(process.pid, "SIGTERM");
+        await new Promise(() => {});
+      });
+      return { jobs: { queues: { work: defineQueue(name, {jobs:{}}) }, connection, shutdownTimeoutMs: 0 } };
+    });
+  `,
+    true,
+  );
+  expect(result.status, result.stderr).toBe(143);
+  expect(result.stderr).toContain(
+    "Jobs worker shutdown timed out after 2500 ms (worker drain and cleanup)",
+  );
+});
+
 test.each(["drain", "cancel"])(
   "signal shutdown separates the host signal from attempt %s",
   (outcome) => {

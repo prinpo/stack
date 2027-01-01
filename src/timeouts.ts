@@ -14,8 +14,9 @@ export function shutdownDeadline(
 ) {
   const budget = Math.min(2_147_483_647, timeoutMs);
   process.exitCode = shutdown.status;
-  return setTimeout(() => {
+  const expire = () => {
     console.error(`${host} shutdown timed out after ${budget} ms (${shutdown.phase})`);
     process.exit(process.exitCode === 1 ? 1 : shutdown.status);
-  }, budget);
+  };
+  return { timer: setTimeout(expire, budget), expire };
 }

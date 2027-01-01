@@ -6,7 +6,7 @@ import type { CreateJobsOptions, JobsRuntime, QueueDefinitions } from "./types";
 import { loadServerEnv } from "../env/server";
 import { assertStartupAllowed } from "../startup-guard";
 import { duration, shutdownDeadline } from "../timeouts";
-import { beforeDeadline } from "./deadline";
+import { JobsTimeoutError, beforeDeadline } from "./deadline";
 import { jobsCleanupTimeoutMs } from "./lifecycle";
 import { createWorkerRuntime } from "./runtime";
 
@@ -70,12 +70,19 @@ export async function startJobsWorker<const Q extends QueueDefinitions>(
     if (stopping) return;
     const budget = (host?.state === "ready" ? host.shutdownTimeoutMs : 0) + jobsCleanupTimeoutMs;
     const progress = { status, phase: "worker drain and cleanup" };
-    shutdownDeadline("Jobs worker", budget, progress);
+    const deadline = shutdownDeadline("Jobs worker", budget, progress);
     // Never resume the application entry after an interrupted start. The
     // loader or a hook may still have outstanding handles and ignore abort.
     stopping = close().then(
       () => process.exit(status),
       (error) => {
+        // Cleanup can reach its own deadline before the host timer fires.
+        // Both must report the same phase and preserve the original exit status.
+        if (
+          error instanceof JobsTimeoutError &&
+          (error.operation === "cleanup" || error.operation === "loader cleanup")
+        )
+          deadline.expire();
         console.error(error);
         process.exit(1);
       },
