@@ -143,6 +143,47 @@ test.each([
   expect(() => stack({ api: { routes: [route] } })).toThrow("api.routes");
 });
 
+// Concurrent subprocess launches can briefly keep the old socket open after stop(true).
+async function rebindBackend<T>(start: () => T, retries = 40) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return start();
+    } catch (error) {
+      if (!(error instanceof Error && "code" in error && error.code === "EADDRINUSE")) throw error;
+      if (attempt >= retries) throw error;
+      await Bun.sleep(25);
+    }
+  }
+}
+
+test("backend rebind succeeds after a transient port conflict", async () => {
+  const start = vi
+    .fn(() => "listening")
+    .mockImplementationOnce(() => {
+      throw Object.assign(new Error("busy"), { code: "EADDRINUSE" });
+    });
+  await expect(rebindBackend(start)).resolves.toBe("listening");
+  expect(start).toHaveBeenCalledTimes(2);
+});
+
+test.each([
+  ["EACCES", 1],
+  ["EADDRINUSE", 2],
+] as const)(
+  "backend rebind propagates the last %s error after %i attempts",
+  async (code, attempts) => {
+    const errors: Error[] = [];
+    const start = () => {
+      const error = Object.assign(new Error(code), { code });
+      errors.push(error);
+      throw error;
+    };
+    const failure = await rebindBackend(start, 1).catch((error: unknown) => error);
+    expect(errors).toHaveLength(attempts);
+    expect(failure).toBe(errors.at(-1));
+  },
+);
+
 test("additional routes follow each Portless session's private backend across restarts", async () => {
   using ports = new DisposableStack();
   async function session(name: string) {
@@ -192,8 +233,7 @@ test("additional routes follow each Portless session's private backend across re
       get: (path: string) => fetch(`http://${origin.host}:${origin.port}${path}`),
       async restart() {
         await backend.stop(true);
-        // Concurrent subprocess launches can briefly keep the old socket open.
-        backend = await vi.waitFor(() => start(2));
+        backend = await rebindBackend(() => start(2));
       },
     };
   }
