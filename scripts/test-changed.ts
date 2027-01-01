@@ -17,6 +17,7 @@ const cliTests = [
   "jobs-workers",
   "runtime-entries",
   "server-production",
+  "static-generation",
   "verify",
   "workspace-dev",
 ];
@@ -36,6 +37,11 @@ const jobsTests = [
 
 // These tests read inputs at runtime or start another process. Match specific inputs first.
 const runtimeInputs: [RegExp, string[]][] = [
+  [
+    /^src\/static(?:\.tsx|\/)|^src\/i18n\/sitemap\.ts|^docs\/consumer\/static-pages\.md|^scripts\/release\/static\.ts/,
+    ["static-paths", "static-generation", "package-release"],
+  ],
+  [/^tests\/fixtures\/static-browser\.mjs$/, ["static-generation"]],
   [/^scripts\/generate-dashboard\.ts$/, ["jobs-dashboard", "package-release"]],
   [/^tests\/fixtures\/packed-mail\.ts$/, ["package-release"]],
   [/^tests\/test-utils\/smtp\.ts$/, ["email-smtp", "package-release"]],
@@ -58,7 +64,7 @@ const runtimeInputs: [RegExp, string[]][] = [
   ],
   [
     /^src\/(?:vite(?:-tooling)?|browser-modules|import-protection|router-generator|react)\.tsx?$|^scripts\/generate-vite\.ts$|^tests\/test-utils\/vite-server\.ts$/,
-    [...viteTests, "build-cli", "cli", "cli-compose", "package-release"],
+    [...viteTests, "static-generation", "build-cli", "cli", "cli-compose", "package-release"],
   ],
   [/^src\/browser-log\/preload\.ts$/, ["browser-log", "browser-log-dev"]],
   [/^src\/browser-log(?:\.ts$|\/)/, ["browser-log", ...viteTests, "cli"]],

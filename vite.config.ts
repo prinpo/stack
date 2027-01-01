@@ -1,7 +1,7 @@
 import { defineConfig } from "vite-plus";
 
 const integrationTests =
-  "packages/stack/tests/{build-cli,cli,cli-compose,cli-upgrade,database,database-diagnostics,env-runtime,env-vite,jobs,jobs-dashboard,jobs-heartbeat,jobs-lifecycle,jobs-regressions,jobs-resilience,jobs-schedules,jobs-startup,jobs-workers,runtime-entries,server-production,verify,workspace-dev}.test.ts";
+  "packages/stack/tests/{build-cli,cli,cli-compose,cli-upgrade,database,database-diagnostics,env-runtime,env-vite,jobs,jobs-dashboard,jobs-heartbeat,jobs-lifecycle,jobs-regressions,jobs-resilience,jobs-schedules,jobs-startup,jobs-workers,runtime-entries,server-production,static-generation,verify,workspace-dev}.test.ts";
 const smokeTests = "tests/package-release.test.ts";
 
 export default defineConfig({

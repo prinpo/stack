@@ -11,6 +11,7 @@ import { inspectDatabase } from "../database/files";
 import { isFile } from "../files";
 import { inspectI18n } from "../i18n/files";
 import { frontendEntry } from "../project-layout";
+import { pageManifest } from "../static/manifest";
 
 export { isFile } from "../files";
 
@@ -44,14 +45,22 @@ export function inspectProject(
   config: StackConfig = {},
 ) {
   const frontend = isFile(frontendEntry);
+  const missingSite = config.prerender && (!frontend || !isFile("src/site.ts"));
   const legacyFrontend = !frontend && isFile("index.html");
+  const detected = `${frontend ? "Found" : "Missing"} ${frontendEntry}`;
   const backend = isFile("src/server/index.ts");
   const worker = isFile(workerEntry);
   return {
     frontend: {
       enabled: frontend,
-      ready: !legacyFrontend,
-      reason: `${frontend ? "Found" : "Missing"} ${frontendEntry}${legacyFrontend ? "; move the root index.html into src/" : ""}`,
+      ready: !legacyFrontend && !missingSite,
+      reason: missingSite
+        ? "prerender requires src/index.html and src/site.ts"
+        : legacyFrontend
+          ? detected + "; move the root index.html into src/"
+          : config.prerender
+            ? detected + " (static pages from src/site.ts)"
+            : detected,
     },
     backend: {
       enabled: backend,
@@ -104,6 +113,7 @@ export function builtHttpEntry(manifest: ReturnType<typeof readBuildManifest>) {
     );
   for (const [enabled, path] of [
     [manifest.frontend, `${outputs.client}/index.html`],
+    [manifest.config.prerender, `${outputs.client}/${pageManifest}`],
     [manifest.backend, outputs.entry],
     [manifest.backend, outputs.serverSource],
   ] as const)

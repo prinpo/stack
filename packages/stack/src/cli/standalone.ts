@@ -29,6 +29,7 @@ const stackTools = new Set([
   "@vitejs/plugin-react",
   "auth",
   "gt",
+  "parse5",
 ]);
 
 function installedPackage(from: string, name: string) {

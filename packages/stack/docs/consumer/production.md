@@ -188,6 +188,8 @@ Configure your supervisor to restart a worker that exits with status 1. If any q
 
 ## Serving behavior
 
+Opt into [static generation](static-pages.md) for per-page startup injection, canonical redirects and 404s outside explicit SPA namespaces. The following shell behavior describes the default SPA.
+
 The normal full-stack origin serves `/api` and built browser assets together. Root HTML, explicit `index.html`, and SPA navigation share the prepared shell. Unknown API paths, missing assets, and application failures retain their error behavior. GET/HEAD handling is supported. Backend-only startup omits browser serving. Frontend-only startup uses a lightweight Bun server without Elysia application code.
 
 Keep Vite's hidden `dist/client/.vite/stack.json` and the generated Brotli and gzip sidecars. Both HTTP hosts negotiate compression and support conditional requests and single byte ranges. Only fingerprinted files listed in the Vite manifest receive a one-year immutable cache policy. Public and unrecognized assets revalidate. Transformed or runtime-injected HTML uses `no-store`.

@@ -74,7 +74,7 @@ function byteRange(headers: Headers, size: number, modified: number) {
   return { start, end };
 }
 
-export async function staticAssets(root: string) {
+export async function staticAssets(root: string, documents: ReadonlySet<string> = new Set()) {
   const directory = await realpath(root);
   const immutable = await fingerprints(directory);
   const files = new Set<string>();
@@ -85,7 +85,7 @@ export async function staticAssets(root: string) {
   async function serve(request: Request, path: string) {
     let name = path.slice(1);
     if (!files.has(name)) name = name.replace(/\/$/, "") + "/index.html";
-    if (!files.has(name) || name === "index.html") return;
+    if (!files.has(name) || name === "index.html" || documents.has(name)) return;
     if (/\.(?:br|gz)$/.test(name) && files.has(name.slice(0, -3))) return;
     const br = files.has(name + ".br");
     const gzip = files.has(name + ".gz");

@@ -272,7 +272,8 @@ export function importProtection(
   return {
     name: "prinpo:import-protection",
     enforce: "pre",
-    applyToEnvironment: (environment) => environment.config.consumer === "client",
+    applyToEnvironment: (environment) =>
+      environment.config.consumer === "client" || !!process.env._STACK_STATIC_RENDERER,
     configEnvironment(name, config) {
       if ((config.consumer ?? name) !== "client") return;
       return {
@@ -299,6 +300,13 @@ export function importProtection(
       if ("scan" in options && options.scan) return;
       const dev = this.environment.mode === "dev" ? this.environment : undefined;
       const installed = !!importer && dependency(importer);
+      // Rolldown's virtual SSR runtime imports createRequire for CJS interop.
+      if (
+        this.environment.config.consumer === "server" &&
+        importer?.startsWith("\0") &&
+        source === "node:module"
+      )
+        return;
       if (serverSpecifier(source, installed)) fail(source, source, importer, dev?.moduleGraph);
       if (installed && isAbsolute(source) && (await serverFile(source)))
         fail(display(source), source, importer, dev?.moduleGraph);

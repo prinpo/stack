@@ -8,6 +8,7 @@ import { buildManifestVersion } from "../build-manifest";
 import { readStackConfig } from "../config/load";
 import { serverEnvPaths } from "../env/paths";
 import { loadStaticEnv } from "../env/server";
+import { readPages } from "../static/manifest";
 import { collectBrowserModules } from "./browser-candidates";
 import { analyzeStandalone, buildInputs, parseBudget, printAnalysis } from "./build-analysis";
 import { compressClient } from "./compress-client";
@@ -15,6 +16,7 @@ import { buildDatabase } from "./database-build";
 import { frontendArguments, frontendEnvironment } from "./frontend";
 import { environment, profileArgs, takeOptions } from "./options";
 import { type BuildResult, buildSummary, heading, intro } from "./output";
+import { prerender } from "./prerender";
 import { capabilities, outputs } from "./project";
 import { buildRuntime } from "./runtime-build";
 import { runLifecycleScript } from "./scripts";
@@ -160,13 +162,13 @@ async function build(rawArgs: string[]) {
     process.exitCode = preStatus;
     return;
   }
-  const app = capabilities(config);
-  const outputsBuilt: Omit<BuildResult, "bytes">[] = [];
   await Promise.all(
     [outputs.client, outputs.server, "dist/database"].map((path) =>
       rm(path, { recursive: true, force: true }),
     ),
   );
+  const app = capabilities(config);
+  const outputsBuilt: Omit<BuildResult, "bytes">[] = [];
   const databaseStarted = performance.now();
   const database = await buildDatabase(env, config.database);
   if (database)
@@ -175,6 +177,7 @@ async function build(rawArgs: string[]) {
       directory: "dist/database",
       milliseconds: performance.now() - databaseStarted,
     });
+  let generated: Awaited<ReturnType<typeof prerender>> | undefined;
   let browserRoots: Set<string> | undefined;
   if (app.frontend) {
     const frontendStarted = performance.now();
@@ -194,7 +197,11 @@ async function build(rawArgs: string[]) {
           "--manifest",
           ".vite/stack.json",
         ],
-        { ...frontendEnvironment(env), _STACK_BROWSER_GRAPH: directory },
+        {
+          ...frontendEnvironment(env),
+          _STACK_PRERENDER: config.prerender ? "1" : undefined,
+          _STACK_BROWSER_GRAPH: directory,
+        },
         "inherit",
         "frontend",
       ),
@@ -204,6 +211,14 @@ async function build(rawArgs: string[]) {
       return;
     }
     browserRoots = roots;
+    if (config.prerender) {
+      heading("frontend", "Generating static pages");
+      generated = await prerender(env);
+      heading(
+        "frontend",
+        `Generated ${generated.pages.length} pages and ${Object.keys(generated.redirects).length} redirects`,
+      );
+    }
     const milliseconds = performance.now() - frontendStarted;
     outputsBuilt.push({
       area: "frontend",
@@ -237,6 +252,7 @@ async function build(rawArgs: string[]) {
   }
   if (app.frontend) {
     const start = performance.now();
+    if (generated) readPages(outputs.client, true);
     await compressClient(outputs.client);
     outputsBuilt.find((result) => result.area === "frontend")!.milliseconds +=
       performance.now() - start;
@@ -248,6 +264,7 @@ async function build(rawArgs: string[]) {
       ...app,
       database,
       config: {
+        prerender: config.prerender,
         standalone: config.standalone,
         database: config.database === "external" ? "external" : "managed",
         scripts: { start: config.scripts?.start, worker: config.scripts?.worker },
@@ -309,7 +326,14 @@ async function build(rawArgs: string[]) {
         if (deployment.analysis) printAnalysis(deployment.analysis);
       }
     }
-    return { ok: true, profile, results, milliseconds, standalone: deployment };
+    return {
+      ok: true,
+      profile,
+      results,
+      milliseconds,
+      prerender: generated,
+      standalone: deployment,
+    };
   } catch (error) {
     await rm("dist/standalone", { recursive: true, force: true });
     throw error;

@@ -10,18 +10,20 @@ function xml(value: string) {
   return value.replace(/[&<>"']/g, (character) => escaped[character]);
 }
 
-/** Each page maps its available locales (and optional x-default) to public URLs. */
+/** Supply plain paths or maps from available locales (and optional x-default) to public URLs. */
 export function createLocalizedSitemap(
   origin: string,
-  pages: readonly Readonly<Record<string, string>>[],
+  pages: readonly (Readonly<Record<string, string>> | string)[],
 ) {
   const entries = pages.flatMap((page) => {
-    const urls = Object.entries(page).map(([locale, path]) => {
+    const localized = typeof page !== "string";
+    const urls = Object.entries(localized ? page : { "": page }).map(([locale, path]) => {
       const url = new URL(path, origin);
       if (url.protocol !== "http:" && url.protocol !== "https:")
         throw new Error(`Expected an HTTP URL in the sitemap: ${path}`);
       return { locale, href: xml(url.href) };
     });
+    if (!localized) return [`  <url>\n    <loc>${urls[0].href}</loc>\n  </url>`];
     const alternates = urls
       .map(
         ({ locale, href }) =>

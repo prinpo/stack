@@ -6,6 +6,7 @@ import { z } from "zod";
 import { readBuildManifest } from "../build-manifest";
 import { builtDatabase } from "../database/files";
 import { runtimeFile } from "../runtime-files";
+import { readPages } from "../static/manifest";
 import { builtHttpEntry, builtWorkerEntry, isFile, outputs } from "./project";
 import { type Manifest, manifestAt } from "./workspace";
 
@@ -226,6 +227,7 @@ async function inspect() {
   const programs: string[] = [];
   if (backend || frontend) {
     builtHttpEntry(manifest);
+    if (config.prerender) readPages(outputs.client, true);
     programs.push(`${stack}/src/cli/lifecycle.ts`);
     if (backend) programs.push(outputs.entry, outputs.serverSource);
     else programs.push(`${stack}/src/start-frontend.ts`);

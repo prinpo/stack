@@ -17,6 +17,7 @@ import { varlockVitePlugin } from "./env/vite";
 import { importProtection } from "./import-protection";
 import { viteProjectRoot } from "./project-layout";
 import { routerGenerator } from "./router-generator";
+import { staticRenderer } from "./static/vite";
 
 export { stackTooling, stackImports } from "./vite-tooling";
 
@@ -81,8 +82,16 @@ export function stack(options: StackOptions = {}): PluginOption[] {
           build: {
             outDir: resolve(projectRoot, config.build?.outDir ?? "dist/client"),
             emptyOutDir: true,
+            ...(process.env._STACK_PRERENDER ? { cssCodeSplit: false } : {}),
           },
         };
+      },
+    },
+    {
+      name: "prinpo:static-renderer",
+      config(_config, environment) {
+        const renderer = process.env._STACK_STATIC_RENDERER;
+        if (environment.isSsrBuild && renderer) return staticRenderer(projectRoot, renderer);
       },
     },
     protect(),

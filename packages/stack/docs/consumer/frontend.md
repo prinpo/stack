@@ -21,6 +21,8 @@ related:
 
 Use `@prinpo/stack/react` for native TanStack Router APIs and Stack's browser mounting helper, `@prinpo/stack/devtools` for native router devtools, and `@prinpo/stack/vite` for the build integration. Import React APIs from `react`; React and React DOM are application-owned peers. See [application configuration](application-patterns.md) for the compatible dependency and TypeScript setup.
 
+For public HTML, loader hydration and a sitemap, use the [static pages workflow](static-pages.md).
+
 ## Vite configuration
 
 Keep `vite.config.ts` at the application root:

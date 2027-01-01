@@ -12,6 +12,7 @@ import { generateVite } from "../../packages/stack/scripts/generate-vite";
 import { command } from "./command";
 import { documentedExample } from "./documentation";
 import { validateInitializer } from "./initializer";
+import { staticExample } from "./static";
 import { validateWorkspace } from "./workspace";
 
 const source = fileURLToPath(new URL("../../packages/stack/", import.meta.url));
@@ -245,6 +246,19 @@ try {
     await rm(join(consumer, "src/denied.ts"));
     await readFile(join(consumer, "dist/client/index.html"));
     command([join(consumer, "node_modules/.bin/tsc"), "--noEmit"], consumer, env);
+    await staticExample(consumer, packageRoot);
+    command([cli, "build"], consumer, env);
+    command([join(consumer, "node_modules/.bin/tsc"), "--noEmit"], consumer, env);
+    const guide = await readFile(
+      join(consumer, "dist/client/docs/upgrades/0.2.0/index.html"),
+      "utf8",
+    );
+    if (
+      !guide.includes("<title>Guide to upgrades/0.2.0</title>") ||
+      !guide.includes("<h1>Guide to upgrades/0.2.0</h1>")
+    )
+      throw new Error("Missing packed static route metadata or loader data");
+    await rm(join(consumer, "stack.config.ts"));
     await validateDatabaseConsumer(consumer, cli, {
       ...env,
       DATABASE_URL: "sqlite://consumer.sqlite",

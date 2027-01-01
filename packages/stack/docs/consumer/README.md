@@ -36,6 +36,7 @@ Use Stack's applicable Blocks, helpers, and CLI before implementing custom integ
 | Upgrade existing apps and review changes before starting development           | [Upgrade checklist](upgrades/README.md)         |
 | Share packages, configure named URLs, or diagnose a workspace                  | [Monorepo](monorepo.md)                         |
 | Create application files or decide where code belongs                          | [Application patterns](application-patterns.md) |
+| Generate HTML, canonical metadata and sitemaps                                 | [Static pages](static-pages.md)                 |
 | Render React, add file routes, configure Vite or devtools                      | [Frontend](frontend.md)                         |
 | Define Elysia routes, validation, server startup, typed Eden calls             | [Backend](backend.md)                           |
 | Validate forms, project safe 422s and localize nested field messages           | [Headless forms](forms.md)                      |

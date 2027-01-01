@@ -35,6 +35,7 @@ A **Block** is a composable Stack capability, usable independently wherever its 
 
 | Capability                         | Public imports                                                   | Canonical reference                                           |
 | ---------------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------- |
+| Static pages and SEO               | `@prinpo/stack/static`                                           | [Static pages](static-pages.md)                               |
 | React and TanStack Router frontend | `@prinpo/stack/react`, `@prinpo/stack/devtools`                  | [Frontend](frontend.md)                                       |
 | Elysia backend                     | `@prinpo/stack/server`                                           | [Backend](backend.md)                                         |
 | Eden typed API client              | `@prinpo/stack/client`                                           | [Backend](backend.md)                                         |

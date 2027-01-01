@@ -45,6 +45,7 @@ const dashboardPolicy = z.union([
 
 const keys = z.array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/)).optional();
 export const stackConfigSchema = z.strictObject({
+  prerender: z.boolean().optional(),
   standalone: standalone.optional(),
   devEnv: z.strictObject({ compose: keys, scripts: keys }).optional(),
   compose: z

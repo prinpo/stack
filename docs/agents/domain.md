@@ -12,3 +12,4 @@ Use the [glossary](../../GLOSSARY.md) for terminology. Open only the relevant nu
 - Initializer and workspaces — 0022, 0029, 0030
 - Jobs and workers — 0023–0024, 0034
 - Localization — 0025–0027
+- Static generation, hydration and SEO — 0036
