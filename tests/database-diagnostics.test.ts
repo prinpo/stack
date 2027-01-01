@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { afterEach, expect, test } from "vite-plus/test";
@@ -36,13 +36,29 @@ async function fixture(files: Record<string, string>) {
   function run(...args: string[]) {
     return bun(cli, ...args);
   }
+  function migrationTree() {
+    const root = join(cwd, "migrations");
+    if (!existsSync(root)) return null;
+    return readdirSync(root, { recursive: true, encoding: "utf8" })
+      .sort()
+      .map((path) => {
+        const file = join(root, path);
+        return { path, contents: lstatSync(file).isDirectory() ? null : readFileSync(file) };
+      });
+  }
+  function readOnly(...args: string[]) {
+    const before = migrationTree();
+    const result = run(...args);
+    expect(migrationTree(), args.join(" ")).toEqual(before);
+    return result;
+  }
   function json(status: number, ...args: string[]) {
-    const result = run(...args, "--json");
+    const result = readOnly(...args, "--json");
     expect(result.status, result.stdout + result.stderr).toBe(status);
     expect(result.stdout + result.stderr).not.toContain("private-marker");
     return JSON.parse(result.stdout);
   }
-  return { cwd, write, run, json, bun };
+  return { cwd, write, run, readOnly, json, bun };
 }
 
 const schema = `import { sqliteTable, integer, text } from "@prinpo/stack/database/sqlite-core";
@@ -59,14 +75,11 @@ const files = {
 };
 
 test("offline generation checks fail closed on additions, rebuilds, drops, ambiguous renames and errors", async () => {
-  const { cwd, write, run, json } = await fixture(files);
+  const { cwd, write, run, readOnly, json } = await fixture(files);
   const check = (status = 1) => json(status, "db", "generate", "--check");
   expect(check()).toMatchObject({ status: "drift", changes: ["create_table"], destructive: false });
   expect(existsSync(join(cwd, "migrations"))).toBe(false);
   expect(run("db", "generate", "--name", "initial").status).toBe(0);
-  const migrationPaths = async () =>
-    (await readdir(join(cwd, "migrations"), { recursive: true })).sort();
-  const before = await migrationPaths();
   expect(check(0)).toMatchObject({ status: "no_changes", ready: true });
   expect(json(0, "doctor", "--deep").database).toMatchObject({
     ownership: "managed",
@@ -80,7 +93,7 @@ test("offline generation checks fail closed on additions, rebuilds, drops, ambig
     rebuild: true,
     destructive: true,
   });
-  expect(run("db", "generate", "--check").stdout).toContain("rebuild");
+  expect(readOnly("db", "generate", "--check").stdout).toContain("rebuild");
   expect(json(0, "doctor").database.schemaCheck).toBeUndefined();
   expect(json(1, "doctor", "--deep").database).toMatchObject({
     ready: false,
@@ -90,7 +103,7 @@ test("offline generation checks fail closed on additions, rebuilds, drops, ambig
   expect(check()).toMatchObject({ destructive: true, changes: ["drop_column"] });
   await write("schema.ts", schema.replace("body:", "message:"));
   expect(check()).toMatchObject({ ready: false, status: "missing_hints" });
-  const native = run(
+  const native = readOnly(
     "db",
     "check",
     "--schema",
@@ -104,8 +117,7 @@ test("offline generation checks fail closed on additions, rebuilds, drops, ambig
   expect(JSON.parse(native.stdout)).toMatchObject({ status: "ok" });
   await write("schema.ts", 'throw new Error("private-marker");');
   expect(check()).toMatchObject({ ready: false, status: "error" });
-  expect(run("db", "generate", "--check", "--custom").status).toBe(1);
-  expect(await migrationPaths()).toEqual(before);
+  expect(readOnly("db", "generate", "--check", "--custom").status).toBe(1);
   expect(existsSync(join(cwd, "private-marker"))).toBe(false);
   await write("schema.ts", schema);
   const [folder] = await readdir(join(cwd, "migrations"));
@@ -270,9 +282,9 @@ test("native JSON retains constraints, SQL defaults and index details for offlin
     export const organization = sqliteTable("organization", {
       slug: text().notNull().unique().default("new;value"),
     }${indexed ? ', table => [index("slug_idx").on(table.slug)]' : ""});`;
-  const { write, run } = await fixture({ ...files, "schema.ts": declaration(true) });
+  const { write, run, readOnly } = await fixture({ ...files, "schema.ts": declaration(true) });
   function native(...args: string[]) {
-    const result = run("db", ...args, "--output", "json");
+    const result = readOnly("db", ...args, "--output", "json");
     expect(result.status, result.stdout + result.stderr).toBe(0);
     return JSON.parse(result.stdout);
   }
