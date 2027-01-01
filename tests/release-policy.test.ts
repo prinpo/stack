@@ -16,6 +16,8 @@ test("promotion selects the newest completed nightly without choosing drafts or 
       release("v0.1.0-nightly.20261101.10"),
       release("v0.1.0-nightly.20261102.11", true),
       release("v0.2.0", false, false),
+      release("workers-dashboard-v1.0.0-nightly.20271201.90"),
+      release("workers-dashboard-v1.0.0", false, false),
     ]).tag_name,
   ).toBe("v0.1.0-nightly.20261101.10");
   expect(() => latestNightly([])).toThrow("successful nightly");

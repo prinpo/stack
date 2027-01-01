@@ -58,6 +58,6 @@ for (const directory of [...packages].sort()) {
   );
   if (!licenses.length) throw new Error("Missing license for " + name);
   notices.push(name + " " + version);
-  for (const file of licenses) notices.push(await Bun.file(join(directory, file)).text());
+  for (const file of licenses.sort()) notices.push(await Bun.file(join(directory, file)).text());
 }
 await Bun.write(join(outdir, "THIRD_PARTY_LICENSES"), notices.join("\n\n"));
