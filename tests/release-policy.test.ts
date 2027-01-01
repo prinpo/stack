@@ -1,5 +1,6 @@
 import { expect, test } from "vite-plus/test";
 
+import { name, version } from "../packages/stack/package.json";
 import { latestNightly, planRelease } from "../scripts/release/policy";
 
 test("promotion selects the newest completed nightly without choosing drafts or normal releases", () => {
@@ -224,4 +225,9 @@ test("recovering a missing channel pointer cannot select an older published vers
   expect(
     publicationAction({ ...recovery, publishedVersions: [...recovery.publishedVersions] }),
   ).toEqual({ publish: false, updateDistTag: false, isNewest: false });
+});
+
+test("the lockfile records the current stable Stack member version", async () => {
+  const lock = Bun.JSONC.parse(await Bun.file("bun.lock").text());
+  expect(lock).toMatchObject({ workspaces: { "packages/stack": { name, version } } });
 });

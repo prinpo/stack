@@ -1,17 +1,17 @@
 import { mkdir, mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, join } from "node:path";
 
-import { version } from "../../package.json";
+import { version } from "../../packages/stack/package.json";
+import { projectDependencies } from "../../packages/stack/src/cli/init/dependencies";
+import { writeProject } from "../../packages/stack/src/cli/init/project";
+import toolchain from "../../packages/stack/src/cli/init/toolchain.json";
 import { preparePackage } from "../../scripts/release/package";
-import { projectDependencies } from "../../src/cli/init/dependencies";
-import { writeProject } from "../../src/cli/init/project";
-import toolchain from "../../src/cli/init/toolchain.json";
 
 // Use the checkout's actual release tarball in a separate Bun workspace.
 const root = await mkdtemp(join(tmpdir(), "stack-monorepo-"));
 console.log(root);
-const tarball = await preparePackage(resolve(import.meta.dir, "../.."), root, version);
+const tarball = await preparePackage(root, version);
 const write = (file: string, value: string | object) =>
   Bun.write(
     join(root, file),

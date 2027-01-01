@@ -44,7 +44,7 @@ For existing JSON/JSONC editor files, the generator can add missing keys while p
 
 ## Prompt libraries and Citty
 
-Citty already owns Stack's `defineCommand`, arguments, help and subcommand dispatch. Its API addresses command parsing and routing, while prompt libraries supply terminal interaction inside a command's run function. Keep that boundary; load the prompt library only on the initializer path. Neither candidate requires replacing Citty. [Stack entry](../../src/cli/main.ts), [Citty documentation][citty].
+Citty already owns Stack's `defineCommand`, arguments, help and subcommand dispatch. Its API addresses command parsing and routing, while prompt libraries supply terminal interaction inside a command's run function. Keep that boundary; load the prompt library only on the initializer path. Neither candidate requires replacing Citty. [Stack entry](../../packages/stack/src/cli/main.ts), [Citty documentation][citty].
 
 | Concern                 | `@clack/prompts`                                                                                                                     | `@inquirer/prompts`                                                                                                                |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |

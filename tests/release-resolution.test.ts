@@ -1,9 +1,9 @@
 import { spawnSync } from "node:child_process";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 
-import { createTestDirectory } from "./test-utils/directory";
+import { releaseTools } from "./test-utils/release";
 
 test.each([
   { channel: "nightly", workflowChanged: false, versionOverride: "" },
@@ -14,7 +14,7 @@ test.each([
 ] as const)(
   "channel $channel selects source and version (workflows changed: $workflowChanged, override: $versionOverride)",
   async ({ channel, workflowChanged, versionOverride }) => {
-    const directory = await createTestDirectory("release-selection");
+    const directory = await releaseTools();
     const git = (...args: string[]) => {
       const result = spawnSync("git", args, { cwd: directory, encoding: "utf8" });
       if (result.status !== 0) throw new Error(result.stderr);
@@ -26,13 +26,15 @@ test.each([
       git("config", "user.email", "fixture@example.invalid");
       git("config", "tag.gpgSign", "false");
       git("config", "core.hooksPath", "/dev/null");
-      await writeFile(join(directory, "package.json"), '{"version":"0.1.0"}\n');
-      git("add", "package.json");
+      await mkdir(join(directory, "packages/stack"), { recursive: true });
+      await writeFile(join(directory, "package.json"), '{"private":true}\n');
+      await writeFile(join(directory, "packages/stack/package.json"), '{"version":"0.1.0"}\n');
+      git("add", ".");
       git("-c", "commit.gpgsign=false", "commit", "-m", "fixture: nightly source");
       const nightlySource = git("rev-parse", "HEAD");
       git("tag", "v0.2.0-nightly.20261101.9");
       git("tag", "v0.2.0-nightly.20261101.10");
-      await writeFile(join(directory, "application.txt"), "New application changes\n");
+      await writeFile(join(directory, "packages/stack/package.json"), '{"version":"0.2.0"}\n');
       if (workflowChanged) {
         await mkdir(join(directory, ".github/workflows"), { recursive: true });
         await writeFile(
@@ -60,12 +62,14 @@ globalThis.fetch = async (input) => {
         "bun",
         [
           "--no-env-file",
+          "--no-install",
           "--preload",
           join(directory, "github.ts"),
-          resolve("scripts/release/main.ts"),
+          join(directory, "scripts/release/main.ts"),
           "resolve",
         ],
         {
+          cwd: directory,
           env: {
             ...process.env,
             GH_TOKEN: "",
@@ -94,7 +98,7 @@ globalThis.fetch = async (input) => {
       expect(release.version).toBe(
         channel === "latest"
           ? versionOverride || "0.2.0"
-          : `${versionOverride || "0.2.0"}-nightly.20261101.42`,
+          : `${versionOverride || "0.2.1"}-nightly.20261101.42`,
       );
       expect(release.nightlyTag).toBe(
         channel === "latest" ? "v0.2.0-nightly.20261101.10" : undefined,
@@ -104,3 +108,68 @@ globalThis.fetch = async (input) => {
     }
   },
 );
+
+test("packing uses the selected checkout's generator and validation pins without editing it", async () => {
+  const tools = await releaseTools();
+  const source = join(tools, "source");
+  try {
+    await mkdir(join(source, "scripts/release"), { recursive: true });
+    await mkdir(join(source, "packages/stack"), { recursive: true });
+    await writeFile(join(source, "package.json"), '{"devDependencies":{"vite":"1.0.0"}}');
+    await writeFile(join(source, "packages/stack/package.json"), '{"dependencies":{"gt":"2.0.0"}}');
+    await writeFile(
+      join(source, "scripts/release/package.ts"),
+      `
+import {devDependencies} from "../../package.json";
+import {dependencies} from "../../packages/stack/package.json";
+export async function preparePackage(output, version) {
+  const path = output + "/candidate";
+  await Bun.write(path, [devDependencies.vite, dependencies.gt, version].join(","));
+  return path;
+}
+export async function validatePackage(path, version) {
+  console.log("validated", await Bun.file(path).text(), version);
+}
+`,
+    );
+    const git = (...args: string[]) => {
+      const result = spawnSync("git", args, { cwd: source, encoding: "utf8" });
+      if (result.status !== 0) throw new Error(result.stderr);
+      return result.stdout.trim();
+    };
+    git("init", "-b", "main");
+    git("add", ".");
+    git(
+      "-c",
+      "core.hooksPath=/dev/null",
+      "-c",
+      "user.name=Release",
+      "-c",
+      "user.email=fixture@example.invalid",
+      "-c",
+      "commit.gpgsign=false",
+      "commit",
+      "-m",
+      "fixture: selected source",
+    );
+    const pack = () =>
+      spawnSync("bun", ["--no-env-file", "--no-install", "scripts/release/main.ts", "pack"], {
+        cwd: tools,
+        encoding: "utf8",
+        env: { ...process.env, SOURCE_DIR: source, ARTIFACT_DIR: tools },
+      });
+    const plan = (commit: string) =>
+      writeFile(join(tools, "release.json"), JSON.stringify({ source: commit, version: "0.3.0" }));
+    await plan("a".repeat(40));
+    expect(pack().stderr).toContain("does not match the selected release source");
+    await plan(git("rev-parse", "HEAD"));
+    const result = pack();
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain("validated 1.0.0,2.0.0,0.3.0 0.3.0");
+    expect(git("status", "--porcelain")).toBe("");
+    await writeFile(join(source, "packages/stack/package.json"), "{}");
+    expect(pack().stderr).toContain("does not match the selected release source");
+  } finally {
+    await rm(tools, { recursive: true, force: true });
+  }
+});

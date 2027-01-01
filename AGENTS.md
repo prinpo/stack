@@ -2,6 +2,8 @@
 
 Use Bun and the pinned local Vite+ CLI (`bun --bun vp`). Run `bun install --frozen-lockfile` if dependencies are missing or after a manifest or lockfile change. Use `bun install` for intentional dependency updates. From the root, `bun run dev` starts the full-stack example.
 
+Stack source, package tests and installed consumer guides live under `packages/stack/`. Repository release tests live in `tests/`.
+
 ## Local tests
 
 - During edits, run `bun --bun vp test run <file>` with optional `-t '<name>'`.
@@ -11,7 +13,7 @@ Use Bun and the pinned local Vite+ CLI (`bun --bun vp`). Run `bun install --froz
 ## Task-specific guidance
 
 - Architecture changes — check the [relevant decisions](docs/agents/domain.md) and flag conflicts.
-- Backend routes or plugins — follow [shared backend setup](docs/consumer/application-patterns.md#shared-backend-setup).
+- Backend routes or plugins — follow [shared backend setup](packages/stack/docs/consumer/application-patterns.md#shared-backend-setup).
 - Initializer or tooling upgrades — follow the [initializer checklist](docs/agents/initializer.md).
 - Issues and triage — use the [GitHub conventions](docs/agents/issue-tracker.md).
 - Commits and PRs — follow [coding standards](CODING_STANDARDS.md).

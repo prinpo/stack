@@ -2,8 +2,8 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 
+import { createTestDirectory } from "../packages/stack/tests/test-utils/directory";
 import { validateDocumentation } from "../scripts/release/documentation";
-import { createTestDirectory } from "./test-utils/directory";
 
 function page(body: string, related: string[] = []) {
   return `---

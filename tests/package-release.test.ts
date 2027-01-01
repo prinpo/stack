@@ -4,10 +4,12 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 
-import { command, preparePackage, validatePackage } from "../scripts/release/package";
+import stack from "../packages/stack/package.json";
+import { createTestDirectory } from "../packages/stack/tests/test-utils/directory";
+import { inbox } from "../packages/stack/tests/test-utils/smtp";
+import { command } from "../scripts/release/command";
+import { preparePackage, validatePackage } from "../scripts/release/package";
 import { withReleaseServices } from "../scripts/release/services";
-import { createTestDirectory } from "./test-utils/directory";
-import { inbox } from "./test-utils/smtp";
 
 test("the release gate never uses ambient service URLs when Docker is unavailable", async () => {
   const cwd = await createTestDirectory("release-no-docker");
@@ -30,9 +32,33 @@ test("the release gate never uses ambient service URLs when Docker is unavailabl
 test("a nightly tarball works in installed consumers and relocated workspace deployments", async () => {
   const output = await createTestDirectory("release-test");
   try {
-    const tarball = await preparePackage(resolve("."), output, "0.1.0-nightly.20261101.42");
+    const tarball = await preparePackage(output, "0.1.0-nightly.20261101.42");
     const files = command(["tar", "-tzf", tarball], output).split("\n");
-    const docs = [...new Bun.Glob("docs/consumer/**/*.md").scanSync(".")];
+    const manifest = JSON.parse(command(["tar", "-xOf", tarball, "package/package.json"], output));
+    expect(manifest).toMatchObject({
+      name: "@prinpo/stack",
+      version: "0.1.0-nightly.20261101.42",
+      bin: stack.bin,
+      exports: stack.exports,
+      sideEffects: stack.sideEffects,
+      dependencies: stack.dependencies,
+      peerDependencies: stack.peerDependencies,
+      peerDependenciesMeta: stack.peerDependenciesMeta,
+    });
+    for (const field of [
+      "private",
+      "workspaces",
+      "scripts",
+      "devDependencies",
+      "devEngines",
+      "overrides",
+    ])
+      expect(manifest).not.toHaveProperty(field);
+    expect(files).toContain("package/LICENSE");
+    expect(files.some((file) => /^package\/(tests|scripts|packages|examples)\//.test(file))).toBe(
+      false,
+    );
+    const docs = [...new Bun.Glob("docs/consumer/**/*.md").scanSync("packages/stack")];
     expect(files).toEqual(expect.arrayContaining(docs.map((file) => `package/${file}`)));
     expect(files).toContain("package/docs/consumer/containers.md");
     expect(files).not.toContain("package/docs/README.md");
@@ -112,9 +138,8 @@ async function checkStandaloneMail(tarball: string) {
     command(["./node_modules/.bin/stack", "build", "--standalone"], app, env);
     await rename(join(app, "dist/standalone"), deployed);
     await rm(app, { recursive: true });
-    expect(existsSync(join(deployed, "node_modules/@prinpo/stack/src/cli/jobs-dashboard"))).toBe(
-      false,
-    );
+    for (const asset of ["cli/jobs-dashboard", "generated/dashboard.js", "generated/dashboard.css"])
+      expect(existsSync(join(deployed, "node_modules/@prinpo/stack/src", asset))).toBe(false);
     command(["./node_modules/.bin/stack", "verify", "--standalone"], deployed, env);
     const server = await inbox();
     try {

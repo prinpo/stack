@@ -1,12 +1,12 @@
 import { spawnSync } from "node:child_process";
 import { chmod, mkdir, rm, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 
-import { createTestDirectory } from "./test-utils/directory";
+import { releaseTools } from "./test-utils/release";
 
-async function repository(stableVersion = "0.1.0") {
-  const directory = await createTestDirectory("release-finalize");
+async function repository(stableVersion = "0.1.0", drift = false) {
+  const directory = await releaseTools();
   const remote = join(directory, "origin.git");
   const checkout = join(directory, "checkout");
   const git = (...args: string[]) => {
@@ -21,8 +21,20 @@ async function repository(stableVersion = "0.1.0") {
   git("config", "user.name", "Release fixture");
   git("config", "user.email", "fixture@example.invalid");
   git("config", "core.hooksPath", join(checkout, ".git/hooks"));
+  await mkdir(join(checkout, "packages/stack"), { recursive: true });
+  await mkdir(join(checkout, "packages/other"), { recursive: true });
   await writeFile(
     join(checkout, "package.json"),
+    JSON.stringify({ private: true, workspaces: ["packages/*"] }),
+  );
+  const other = (version: string) =>
+    writeFile(
+      join(checkout, "packages/other/package.json"),
+      JSON.stringify({ name: "other", version }),
+    );
+  await other(stableVersion);
+  await writeFile(
+    join(checkout, "packages/stack/package.json"),
     JSON.stringify(
       {
         name: "@prinpo/stack",
@@ -39,6 +51,7 @@ async function repository(stableVersion = "0.1.0") {
     encoding: "utf8",
   });
   expect(lock.status, lock.stderr).toBe(0);
+  if (drift) await other("9.0.0");
   git("add", ".");
   git("-c", "commit.gpgsign=false", "commit", "-m", "test: seed repository");
   git("remote", "add", "origin", remote);
@@ -49,18 +62,25 @@ async function repository(stableVersion = "0.1.0") {
     remote,
     git,
     finalize(version: string, overrides: NodeJS.ProcessEnv = {}) {
-      return spawnSync("bun", ["--no-env-file", resolve("scripts/release/finalize.ts")], {
-        env: {
-          ...process.env,
-          SOURCE_DIR: checkout,
-          RELEASE_VERSION: version,
-          ...overrides,
+      return spawnSync(
+        "bun",
+        ["--no-env-file", "--no-install", join(directory, "scripts/release/finalize.ts")],
+        {
+          cwd: directory,
+          env: {
+            ...process.env,
+            SOURCE_DIR: checkout,
+            RELEASE_VERSION: version,
+            ...overrides,
+          },
+          encoding: "utf8",
+          timeout: 20_000,
         },
-        encoding: "utf8",
-        timeout: 20_000,
-      });
+      );
     },
-    version: () => JSON.parse(git("--git-dir", remote, "show", "main:package.json")).version,
+    lock: () => Bun.JSONC.parse(git("--git-dir", remote, "show", "main:bun.lock")),
+    version: () =>
+      JSON.parse(git("--git-dir", remote, "show", "main:packages/stack/package.json")).version,
   };
 }
 
@@ -70,6 +90,12 @@ test("finalization records the released version on main and rerunning it makes n
     const result = repo.finalize("0.1.1");
     expect(result.status, result.stdout + result.stderr).toBe(0);
     expect(repo.version()).toBe("0.1.1");
+    expect(repo.lock()).toMatchObject({
+      workspaces: {
+        "packages/stack": { version: "0.1.1" },
+        "packages/other": { version: "0.1.0" },
+      },
+    });
     expect(
       repo.git(
         "--git-dir",
@@ -80,8 +106,10 @@ test("finalization records the released version on main and rerunning it makes n
         "-r",
         "main",
       ),
-    ).toBe("package.json");
-    const manifest = JSON.parse(repo.git("--git-dir", repo.remote, "show", "main:package.json"));
+    ).toBe("bun.lock\npackages/stack/package.json");
+    const manifest = JSON.parse(
+      repo.git("--git-dir", repo.remote, "show", "main:packages/stack/package.json"),
+    );
     expect(manifest.description).toBe("Preserve this field");
     const head = repo.git("--git-dir", repo.remote, "rev-parse", "main");
     expect(repo.finalize("0.1.1").status).toBe(0);
@@ -117,6 +145,12 @@ fi
     });
     expect(result.status, result.stdout + result.stderr).toBe(0);
     expect(repo.version()).toBe("0.1.1");
+    expect(repo.lock()).toMatchObject({
+      workspaces: {
+        "packages/stack": { version: "0.1.1" },
+        "packages/other": { version: "0.1.0" },
+      },
+    });
     expect(repo.git("--git-dir", repo.remote, "show", "main:unrelated.txt")).toBe(
       "developer change",
     );
@@ -160,3 +194,16 @@ test("a rejected bookkeeping push leaves origin main untouched and reports the r
     await rm(repo.directory, { recursive: true, force: true });
   }
 }, 30_000);
+
+test("finalization refuses unrelated workspace changes in bun.lock", async () => {
+  const repo = await repository("0.1.0", true);
+  try {
+    const head = repo.git("--git-dir", repo.remote, "rev-parse", "main");
+    const result = repo.finalize("0.1.1");
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("Unexpected bun.lock changes");
+    expect(repo.git("--git-dir", repo.remote, "rev-parse", "main")).toBe(head);
+  } finally {
+    await rm(repo.directory, { recursive: true, force: true });
+  }
+});

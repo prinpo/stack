@@ -3,11 +3,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "stack": "bun --no-env-file ../../src/cli/main.ts",
     "check": "bun --bun vp check"
   },
   "dependencies": {
-    "@prinpo/stack": "file:../..",
+    "@prinpo/stack": "workspace:*",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },

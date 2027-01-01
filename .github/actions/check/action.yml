@@ -12,10 +12,13 @@ runs:
       run: bun run initializer:check
     - shell: bash
       working-directory: ${{ inputs.directory }}
+      run: bun run database:exports --check
+    - shell: bash
+      working-directory: ${{ inputs.directory }}
       run: bun --bun vp check
     - shell: bash
       working-directory: ${{ inputs.directory }}
-      run: bun --bun vp run example:check
+      run: bun run example:check
     - shell: bash
       working-directory: ${{ inputs.directory }}
       run: bun --bun vp test run

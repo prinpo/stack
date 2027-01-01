@@ -1,7 +1,7 @@
 import { defineConfig } from "vite-plus";
 
 const integrationTests =
-  "tests/{build-cli,cli,cli-compose,cli-upgrade,database,database-diagnostics,env-runtime,env-vite,jobs,jobs-dashboard,jobs-heartbeat,jobs-lifecycle,jobs-regressions,jobs-resilience,jobs-schedules,jobs-startup,jobs-workers,runtime-entries,server-production,verify,workspace-dev}.test.ts";
+  "packages/stack/tests/{build-cli,cli,cli-compose,cli-upgrade,database,database-diagnostics,env-runtime,env-vite,jobs,jobs-dashboard,jobs-heartbeat,jobs-lifecycle,jobs-regressions,jobs-resilience,jobs-schedules,jobs-startup,jobs-workers,runtime-entries,server-production,verify,workspace-dev}.test.ts";
 const smokeTests = "tests/package-release.test.ts";
 
 export default defineConfig({
@@ -15,8 +15,13 @@ export default defineConfig({
       {
         test: {
           name: "stack",
-          include: ["tests/**/*.test.{ts,tsx}"],
-          exclude: ["tests/eden-query/**", "tests/i18n-*.test.tsx", integrationTests, smokeTests],
+          include: ["tests/**/*.test.ts", "packages/stack/tests/**/*.test.{ts,tsx}"],
+          exclude: [
+            "packages/stack/tests/eden-query/**",
+            "packages/stack/tests/i18n-*.test.tsx",
+            integrationTests,
+            smokeTests,
+          ],
         },
       },
       { test: { name: "integration", include: [integrationTests] } },
@@ -25,16 +30,16 @@ export default defineConfig({
         resolve: { conditions: ["browser", "module", "development|production"] },
         test: {
           name: "i18n-browser",
-          include: ["tests/i18n-*.test.tsx"],
+          include: ["packages/stack/tests/i18n-*.test.tsx"],
           server: { deps: { inline: ["gt-react"] } },
         },
       },
       {
         test: {
           name: "eden-query",
-          include: ["tests/eden-query/**/*.test.{ts,tsx}"],
+          include: ["packages/stack/tests/eden-query/**/*.test.{ts,tsx}"],
           environment: "happy-dom",
-          setupFiles: ["./tests/eden-query/test-utils/testing-library.ts"],
+          setupFiles: ["./packages/stack/tests/eden-query/test-utils/testing-library.ts"],
         },
       },
     ],
@@ -45,8 +50,8 @@ export default defineConfig({
       "**/auth.generated.ts",
       "**/routeTree.gen.ts",
       "examples/fullstack/src/env-gen/**",
-      "src/database/generated/**",
-      "src/generated/**",
+      "packages/stack/src/database/generated/**",
+      "packages/stack/src/generated/**",
     ],
     options: {
       typeAware: true,
@@ -62,8 +67,8 @@ export default defineConfig({
       "**/auth.generated.ts",
       "**/routeTree.gen.ts",
       "examples/fullstack/src/env-gen/**",
-      "src/database/generated/**",
-      "src/generated/**",
+      "packages/stack/src/database/generated/**",
+      "packages/stack/src/generated/**",
     ],
     sortImports: {
       groups: [

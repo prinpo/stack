@@ -1,17 +1,17 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmod, readFile, rm, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 
 import type { GitHubRelease } from "../scripts/release/github";
 
-import { createTestDirectory } from "./test-utils/directory";
+import { releaseTools } from "./test-utils/release";
 
 async function publication(
   options: { channel?: "latest" | "nightly"; npmExit?: number; history?: GitHubRelease[] } = {},
 ) {
-  const directory = await createTestDirectory("npm-publication");
+  const directory = await releaseTools();
   try {
     const channel = options.channel ?? "nightly";
     const version = channel === "latest" ? "0.1.0" : "0.1.0-nightly.20261101.42";
@@ -68,12 +68,14 @@ globalThis.fetch = async (input, options = {}) => {
       "bun",
       [
         "--no-env-file",
+        "--no-install",
         "--preload",
         join(directory, "registry.ts"),
-        resolve("scripts/release/main.ts"),
+        join(directory, "scripts/release/main.ts"),
         "publish",
       ],
       {
+        cwd: directory,
         env: {
           ...process.env,
           PATH: `${directory}:${process.env.PATH}`,
@@ -151,4 +153,25 @@ test("a normal version recorded on GitHub blocks stale nightlies before npm expo
   expect(result.status).not.toBe(0);
   expect(result.output).toContain("already been released");
   expect(result.npmCalled).toBe(false);
+});
+
+test.each([
+  ["workspace", "Expected the prepared tarball and release version"],
+  ["container", "Container smoke requires a local Docker socket"],
+])("the deployment %s gate starts without installed dependencies", async (gate, message) => {
+  const tools = await releaseTools();
+  try {
+    const result = spawnSync(
+      process.execPath,
+      ["--no-env-file", "--no-install", `scripts/release/${gate}.ts`],
+      {
+        cwd: tools,
+        encoding: "utf8",
+        env: { ...process.env, PATH: tools },
+      },
+    );
+    expect(result.stderr).toContain(message);
+  } finally {
+    await rm(tools, { recursive: true, force: true });
+  }
 });

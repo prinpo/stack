@@ -1,6 +1,6 @@
 # Source-linked example development
 
-The design interview is complete and the implementation boundary is confirmed.
+This historical milestone describes the original root package. [ADR 0004](../adr/0004-develop-examples-against-stack-source.md) records the current workspace layout and source linking.
 
 ## Purpose
 

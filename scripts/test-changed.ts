@@ -37,6 +37,7 @@ const jobsTests = [
 
 // These tests read inputs at runtime or start another process. Match specific inputs first.
 const runtimeInputs: [RegExp, string[]][] = [
+  [/^scripts\/generate-dashboard\.ts$/, ["jobs-dashboard", "package-release"]],
   [/^tests\/fixtures\/packed-mail\.ts$/, ["package-release"]],
   [/^tests\/test-utils\/smtp\.ts$/, ["email-smtp", "package-release"]],
   [
@@ -75,7 +76,7 @@ const runtimeInputs: [RegExp, string[]][] = [
   ],
   [/^examples\/fullstack\/src\/server\/jobs\//, ["jobs-workers"]],
   [
-    /^scripts\/release\//,
+    /^(?:scripts\/release\/|tests\/test-utils\/release\.ts$)/,
     [
       "package-release",
       "release-documentation",
@@ -125,15 +126,19 @@ function selectTests(base: string) {
 
   for (const path of changed) {
     if (referenceDocs.test(path)) continue;
-    if (runtimeTest.test(path)) {
+    const input = path.replace(/^packages\/stack\//, "");
+    if (runtimeTest.test(input)) {
       if (existsSync(path)) files.add(path);
       continue;
     }
 
-    const rule = runtimeInputs.find(([pattern]) => pattern.test(path));
-    if (!rule && !graphInputs.test(path))
+    const rule = runtimeInputs.find(([pattern]) => pattern.test(input));
+    if (!rule && !graphInputs.test(input))
       return { full: `Shared or unclassified input: ${path}`, files };
-    for (const suite of rule?.[1] ?? []) files.add(`tests/${suite}.test.ts`);
+    for (const suite of rule?.[1] ?? []) {
+      const repositoryTest = suite.startsWith("release-") || suite === "package-release";
+      files.add(`${repositoryTest ? "" : "packages/stack/"}tests/${suite}.test.ts`);
+    }
     needsGraph = true;
   }
 

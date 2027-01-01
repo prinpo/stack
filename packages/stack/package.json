@@ -1,0 +1,161 @@
+{
+  "name": "@prinpo/stack",
+  "version": "0.2.0",
+  "description": "Composable Bun, Elysia, Eden, and TanStack Router integrations.",
+  "homepage": "https://github.com/prinpo/stack#readme",
+  "bugs": {
+    "url": "https://github.com/prinpo/stack/issues"
+  },
+  "license": "MIT AND Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/prinpo/stack.git"
+  },
+  "bin": {
+    "stack": "./src/cli/main.ts"
+  },
+  "files": [
+    "src",
+    "docs/consumer"
+  ],
+  "type": "module",
+  "sideEffects": [
+    "./src/browser-log/built.ts",
+    "./src/jobs/bun-redis.ts"
+  ],
+  "exports": {
+    "./assets": "./src/assets.ts",
+    "./readiness": "./src/readiness.ts",
+    "./forms": "./src/forms.ts",
+    "./forms/elysia": "./src/forms/elysia.ts",
+    "./forms/typebox": "./src/forms/typebox.ts",
+    "./forms/zod": "./src/forms/zod.ts",
+    "./config": "./src/config.ts",
+    "./email": "./src/email.ts",
+    "./email/nodemailer": "./src/email/nodemailer.ts",
+    "./jobs": "./src/jobs.ts",
+    "./jobs/client": "./src/jobs/client.ts",
+    "./jobs/elysia": "./src/jobs/elysia.ts",
+    "./i18n": "./src/i18n.ts",
+    "./i18n/react": "./src/i18n/client.tsx",
+    "./i18n/server": "./src/i18n/server.ts",
+    "./database": "./src/database.ts",
+    "./database/*": {
+      "types": "./src/database/generated/*.d.ts",
+      "default": "./src/database/generated/*.js"
+    },
+    "./client": "./src/client.ts",
+    "./devtools": "./src/devtools.ts",
+    "./env": "./src/env.ts",
+    "./env/server": "./src/env/server.ts",
+    "./env/defaults": "./src/env/.env.schema",
+    "./env/vite": "./src/env/vite.ts",
+    "./logger": "./src/logger.ts",
+    "./logger/elysia": "./src/logger/elysia.ts",
+    "./logger/client": "./src/logger/client.ts",
+    "./query": "./src/query.ts",
+    "./react": "./src/react.tsx",
+    "./server": "./src/server.ts",
+    "./openapi": "./src/openapi.ts",
+    "./vite": {
+      "types": "./src/vite.ts",
+      "bun": "./src/vite.ts",
+      "node": "./src/generated/vite.js",
+      "default": "./src/vite.ts"
+    },
+    "./package.json": "./package.json",
+    "./browser-log": "./src/browser-log.ts",
+    "./browser-log/built": "./src/browser-log/built.ts",
+    "./auth": "./src/auth.ts",
+    "./auth/api": "./src/auth/api.ts",
+    "./auth/cookies": "./src/auth/cookies.ts",
+    "./auth/social-providers": "./src/auth/social-providers.ts",
+    "./auth/client": "./src/auth/client.ts",
+    "./auth/react": "./src/auth/react.ts",
+    "./auth/client/plugins": "./src/auth/client-plugins.ts",
+    "./auth/plugins": "./src/auth/plugins.ts",
+    "./auth/plugins/organization": "./src/auth/organization.ts",
+    "./auth/adapters/drizzle": "./src/auth/drizzle.ts",
+    "./auth/plugins/magic-link": "./src/auth/magic-link.ts",
+    "./auth/plugins/email-otp": "./src/auth/email-otp.ts"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@babel/parser": "8.1.9",
+    "@babel/types": "8.1.8",
+    "@better-auth/drizzle-adapter": "1.7.32",
+    "@clack/prompts": "1.9.1",
+    "@elysia/openapi": "1.4.17",
+    "@elysiajs/eden": "1.4.9",
+    "@evlog/cli": "0.14.0",
+    "@rollup/plugin-replace": "6.1.0",
+    "@sinclair/typebox": "0.34.52",
+    "@standard-schema/spec": "1.1.0",
+    "@tanstack/react-query": "5.109.0",
+    "@tanstack/react-router": "1.172.1",
+    "@tanstack/react-router-devtools": "1.167.7",
+    "@tanstack/router-generator": "1.169.3",
+    "@tanstack/router-plugin": "1.170.3",
+    "@vitejs/plugin-react": "6.4.0",
+    "auth": "1.7.32",
+    "better-auth": "1.7.32",
+    "bullmq": "6.9.11",
+    "chalk": "6.0.1",
+    "citty": "0.2.2",
+    "drizzle-kit": "1.0.0-rc.5",
+    "drizzle-orm": "1.0.0-rc.5",
+    "elysia": "1.4.34",
+    "evlog": "2.41.0",
+    "file-type": "22.4.0",
+    "generaltranslation": "12.2.1",
+    "get-tsconfig": "4.14.8",
+    "gt": "12.2.1",
+    "gt-node": "12.2.1",
+    "gt-react": "12.2.1",
+    "nodemailer": "11.4.1",
+    "openapi-types": "13.1.1",
+    "varlock": "1.26.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@base-ui/react": "1.10.0",
+    "@tailwindcss/cli": "4.3.5",
+    "@testing-library/dom": "10.4.2",
+    "@testing-library/jest-dom": "8.0.0",
+    "@testing-library/react": "16.3.3",
+    "@types/bun": "1.5.0",
+    "@types/node": "^26.6.12",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "class-variance-authority": "0.7.1",
+    "cn": "0.5.2",
+    "happy-dom": "21.0.4",
+    "lucide-react": "1.97.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-is": "19.3.1",
+    "recharts": "3.11.3",
+    "tailwindcss": "4.3.5",
+    "tw-animate-css": "1.5.0",
+    "typescript": "7.1.2",
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.5000",
+    "vite-plus": "1.12.0"
+  },
+  "peerDependencies": {
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    },
+    "react-dom": {
+      "optional": true
+    }
+  },
+  "engines": {
+    "bun": ">=1.4.4"
+  }
+}

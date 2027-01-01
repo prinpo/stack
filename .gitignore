@@ -1,5 +1,5 @@
 node_modules
-src/database/generated/
+/packages/stack/src/database/generated/
 dist
 .tanstack
 /.stack-tests/
@@ -27,4 +27,4 @@ dist
 !examples/fullstack/env/server/.env.production
 !examples/fullstack/env/client/.env.preview
 !examples/fullstack/env/server/.env.preview
-src/generated/
+/packages/stack/src/generated/

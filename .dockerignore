@@ -1,19 +1,26 @@
-.git
-.agents
-.stack-tests
+# The full-stack example builds from repository root. Other workspaces only supply manifests.
+**
+!package.json
+!bun.lock
+!bunfig.toml
+!packages/*/package.json
+!apps/*/package.json
+!examples/*/package.json
+!packages/stack/src/**
+!packages/stack/scripts/generate-database-exports.ts
+!examples/fullstack/**
+packages/stack/src/generated
+packages/stack/src/database/generated
 **/node_modules
 **/dist
 **/.evlog
 **/*.sqlite
 **/*.sqlite-shm
 **/*.sqlite-wal
-**/.env.local
-**/.env.*.local
-
-# Only the example's tracked dummy defaults and schemas enter this example image.
 **/.env
 **/.env.*
-!**/.env.schema
+!packages/stack/src/env/.env.schema
+!examples/fullstack/env/*/.env.schema
 !examples/fullstack/env/client/.env
 !examples/fullstack/env/client/.env.production
 !examples/fullstack/env/server/.env

@@ -46,6 +46,7 @@ jobs:
       - uses: ./tools/.github/actions/setup
         with:
           directory: tools
+          install: "false"
       - name: Clear release staging from previous jobs
         run: rm -rf "$ARTIFACT_DIR"
       - name: Resolve source and version
@@ -54,7 +55,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_CHANNEL: ${{ inputs.channel }}
           RELEASE_VERSION_OVERRIDE: ${{ inputs.version }}
-        run: bun --no-env-file tools/scripts/release/main.ts resolve
+        run: bun --no-env-file --no-install tools/scripts/release/main.ts resolve
       - uses: actions/checkout@v4
         with:
           ref: ${{ steps.plan.outputs.source }}
@@ -68,7 +69,8 @@ jobs:
         with:
           directory: source
       - name: Pack and validate the release tarball
-        run: bun --no-env-file tools/scripts/release/main.ts pack
+        working-directory: source
+        run: bun --no-env-file --no-install scripts/release/main.ts pack
       - uses: actions/upload-artifact@v4
         with:
           name: release-package
@@ -105,9 +107,9 @@ jobs:
           STACK_RELEASE_SERVICES: required
         run: |
           (cd release-package && sha256sum --check SHA256SUMS)
-          bun --no-env-file scripts/release/workspace.ts "release-package/prinpo-stack-$RELEASE_VERSION.tgz" "$RELEASE_VERSION"
+          bun --no-env-file --no-install scripts/release/workspace.ts "release-package/prinpo-stack-$RELEASE_VERSION.tgz" "$RELEASE_VERSION"
       - name: Test nonroot images and size limits
-        run: bun --no-env-file scripts/release/container.ts
+        run: bun --no-env-file --no-install scripts/release/container.ts
   publish:
     needs: [prepare, deployment]
     runs-on: ubuntu-24.04
@@ -135,7 +137,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           # Publisher uses only the prepared tarball; it never installs Stack dependencies.
           SOURCE_DIR: ${{ github.workspace }}
-        run: bun --no-env-file scripts/release/main.ts publish
+        run: bun --no-env-file --no-install scripts/release/main.ts publish
   finalize:
     name: Record stable version
     needs: [prepare, publish]
@@ -171,4 +173,4 @@ jobs:
           git config user.name "$bot"
           git config user.email "$bot_id+$bot@users.noreply.github.com"
           unset GH_TOKEN
-          bun --no-env-file scripts/release/finalize.ts
+          bun --no-env-file --no-install scripts/release/finalize.ts

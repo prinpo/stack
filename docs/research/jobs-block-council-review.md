@@ -12,7 +12,7 @@ The existing jobs suites pass: 3 files, 20 tests. The full suite also passes: 63
 
 ### 1. Completion fallback can return a stale result
 
-**Confirmed correctness bug.** [completion.ts](../../src/jobs/completion.ts) retrieves a `Job` snapshot, subsequently calls `stored.getState()`, and returns `stored.returnvalue` if that later call reports completion. A job can finish between those operations. The snapshot still has `returnvalue: null`, so `run()` can resolve with null despite a non-null handler result.
+**Confirmed correctness bug.** [completion.ts](../../packages/stack/src/jobs/completion.ts) retrieves a `Job` snapshot, subsequently calls `stored.getState()`, and returns `stored.returnvalue` if that later call reports completion. A job can finish between those operations. The snapshot still has `returnvalue: null`, so `run()` can resolve with null despite a non-null handler result.
 
 A probe delayed the QueueEvents connection's `CLIENT SETNAME` by 200 ms, delayed `Job.getState()` by 100 ms, and let the handler complete after 30 ms. `run()` returned null instead of `{ echo: "x" }`. These delays simulate the independent timing of the queue and events connections; they do not change the handler's return value.
 
@@ -20,7 +20,7 @@ Use an atomic terminal-state/result read, such as the pinned backend's native fi
 
 ### 2. QueueEvents connection readiness is insufficient for the first wait
 
-**Confirmed correctness bug.** [runtime.ts](../../src/jobs/runtime.ts) awaits `QueueEvents.waitUntilReady()` before enqueueing, but BullMQ 6.7.6's `QueueEvents.run()` separately awaits backend naming before beginning its event read. `consumeEvents()` initially uses the `$` cursor. Connection readiness therefore does not establish that the consumer is already positioned to observe subsequent completions.
+**Confirmed correctness bug.** [runtime.ts](../../packages/stack/src/jobs/runtime.ts) awaits `QueueEvents.waitUntilReady()` before enqueueing, but BullMQ 6.7.6's `QueueEvents.run()` separately awaits backend naming before beginning its event read. `consumeEvents()` initially uses the `$` cursor. Connection readiness therefore does not establish that the consumer is already positioned to observe subsequent completions.
 
 A probe delayed only the events connection's `CLIENT SETNAME` by 150 ms. A fast handler executed successfully with `removeOnComplete: true`; `run()` rejected with a completion timeout. The event preceded the consumer's first read, and the fallback could not recover a job that had been removed.
 
@@ -36,7 +36,7 @@ Rework active-attempt accounting to cover native control-flow transitions and lo
 
 ### 4. Result inference describes the handler rather than transport
 
-**Confirmed, documented limitation.** [types.ts](../../src/jobs/types.ts) infers `ResultOf` directly from the handler. BullMQ serializes results to JSON. A probe returned `{ date: new Date(...) }`; the client received a string for `date`, while TypeScript advertises Date.
+**Confirmed, documented limitation.** [types.ts](../../packages/stack/src/jobs/types.ts) infers `ResultOf` directly from the handler. BullMQ serializes results to JSON. A probe returned `{ date: new Date(...) }`; the client received a string for `date`, while TypeScript advertises Date.
 
 ADR 0023 explicitly defers this mapping, so this is an accepted design limitation rather than an undocumented implementation deviation. Nevertheless, it weakens the Block's central type-safety promise. Resolve it before stabilizing the interface.
 
@@ -68,7 +68,7 @@ This extends the initial in-process choice in ADR 0023. It should be recorded as
 
 **Consolidate completion dispatch before scaling `run`.** Every outstanding run installs two queue-wide event listeners, and its pre-ID buffer collects outcomes for every completed/failed job on that queue until submission resolves. Under concurrent waits this multiplies event dispatch and buffering work. Cleanup in `finally` is good; disabling listener warnings does not address the cost. Prefer a shared completion dispatcher with per-ID waiters and a bounded strategy for outcomes that precede enqueue acknowledgement. Measure this before choosing limits; the review did not benchmark throughput.
 
-**Make Bun adapter support precise.** The package pins and uses BullMQ's Bun adapter. [bun-redis.ts](../../src/jobs/bun-redis.ts) installs a process-global default factory on import, while preserving an existing factory. This is documented and connection-free, but import order remains part of integration behavior. The factory forwards a selected set of native options; the broad BullMQ connection type should not imply every driver option is supported by Bun. Prefer rejecting unsupported topology/driver settings clearly, and publish a tested compatibility matrix. See [BullMQ connections](https://docs.bullmq.io/guide/connections).
+**Make Bun adapter support precise.** The package pins and uses BullMQ's Bun adapter. [bun-redis.ts](../../packages/stack/src/jobs/bun-redis.ts) installs a process-global default factory on import, while preserving an existing factory. This is documented and connection-free, but import order remains part of integration behavior. The factory forwards a selected set of native options; the broad BullMQ connection type should not imply every driver option is supported by Bun. Prefer rejecting unsupported topology/driver settings clearly, and publish a tested compatibility matrix. See [BullMQ connections](https://docs.bullmq.io/guide/connections).
 
 ## Reliability and operating model
 

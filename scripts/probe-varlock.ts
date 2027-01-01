@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-import { createTestDirectory } from "../tests/test-utils/directory";
+import { createTestDirectory } from "../packages/stack/tests/test-utils/directory";
 
 // Real emitted modules with happy-dom globals; this is not browser E2E.
 const root = await createTestDirectory("varlock");

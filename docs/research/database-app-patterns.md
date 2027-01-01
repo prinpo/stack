@@ -11,7 +11,7 @@ Inspected on 2026-11-05. These are observations from source, not endorsements of
 - [ADR 0015](../adr/0015-manage-development-compose-through-stack-dev.md): `stack dev` already starts optional Compose dependencies before application processes. Database support must compose with that sequence, without becoming a prerequisite for Compose.
 - `src/start-server.ts`: currently loads environment, imports the app, awaits Elysia modules, then listens. No database lifecycle exists yet.
 - `src/cli/lifecycle.ts`: backend build externalizes packages and writes a capability manifest; start uses built artifacts rather than source detection. Migration files and any separate migration executable need an explicit artifact contract.
-- `src/cli/doctor.ts`, [CLI docs](../cli.md): doctor is currently structural and offline, with no credential resolution, network access, or service startup. Online database checks would require a deliberate extension of this contract.
+- `src/cli/doctor.ts`, [CLI docs](../../packages/stack/docs/consumer/cli.md): doctor is currently structural and offline, with no credential resolution, network access, or service startup. Online database checks would require a deliberate extension of this contract.
 
 ## Green Wedge: production startup, locking, and adoption
 

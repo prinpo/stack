@@ -2,13 +2,16 @@
 FROM oven/bun:1.5.0 AS build
 WORKDIR /app
 COPY package.json bun.lock bunfig.toml ./
-COPY examples/fullstack/package.json ./examples/fullstack/
+# Include all workspace manifests so the frozen install sees the full dependency graph.
+COPY --parents packages/*/package.json apps/*/package.json examples/*/package.json ./
+# Bun links the workspace binary during installation.
+COPY packages/stack/src/cli/main.ts ./packages/stack/src/cli/
 RUN --mount=type=cache,target=/root/.bun/install/cache \
     bun install --frozen-lockfile --ignore-scripts
-COPY src ./src
-COPY scripts/generate-database-exports.ts ./scripts/
+COPY packages/stack/src ./packages/stack/src
+COPY packages/stack/scripts/generate-database-exports.ts ./packages/stack/scripts/
 COPY examples/fullstack ./examples/fullstack
-RUN bun --no-env-file scripts/generate-database-exports.ts
+RUN bun run database:exports
 WORKDIR /app/examples/fullstack
 RUN --network=none bun run stack build --standalone --strict-tracing --max-size 80MB
 

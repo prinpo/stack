@@ -2,8 +2,8 @@ import { createHash } from "node:crypto";
 import { appendFile, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
+import { command } from "./command";
 import { type GitHubRelease, github, releaseState } from "./github";
-import { command, preparePackage, validatePackage } from "./package";
 import {
   assertNewVersion,
   latestNightly,
@@ -51,7 +51,9 @@ async function resolveRelease() {
     throw new Error(
       "Release workflows changed since the selected nightly. Publish a fresh nightly before releasing latest.",
     );
-  const manifest = JSON.parse(command(["git", "show", `${source}:package.json`], sourceDir));
+  const manifest = JSON.parse(
+    command(["git", "show", `${source}:packages/stack/package.json`], sourceDir),
+  );
   const plan = planRelease({
     channel,
     stableVersion: manifest.version,
@@ -70,7 +72,16 @@ async function resolveRelease() {
 
 async function packRelease() {
   const release: Release = await Bun.file(metadataPath).json();
-  const tarball = await preparePackage(sourceDir, outputDir, release.version);
+  if (
+    command(["git", "rev-parse", "HEAD"], sourceDir) !== release.source ||
+    command(["git", "status", "--porcelain"], sourceDir)
+  )
+    throw new Error("The checkout does not match the selected release source");
+  // Keep the generators, pinned dependencies and consumer checks on the selected commit.
+  const { preparePackage, validatePackage }: typeof import("./package") = await import(
+    join(sourceDir, "scripts/release/package.ts")
+  );
+  const tarball = await preparePackage(outputDir, release.version);
   await validatePackage(tarball, release.version);
 }
 

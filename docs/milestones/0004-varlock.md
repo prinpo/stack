@@ -64,7 +64,7 @@ The interface has evolved from the original endpoint-based bootstrap described i
 
 The probe builds one browser artifact through Stack exports and serves it through standard startup under different runtime values. It verifies import ordering, lazy modules, unknown-key rejection, safe script values, local development resolution, native schema reloads, and imported-schema checks. Runtime tests cover independent client/server values, CLI provider reuse, missing credentials, empty client snapshots, and failure before listening when the HTML head is missing. Build tests cover static-only validation and public-only classification.
 
-See [the environment guide](../env.md#pinned-upstream-patches) for the remaining root patch and the limitation that dependency manifests do not apply it transitively. Automated real-browser E2E and package distribution remain deferred.
+See [the environment guide](../../packages/stack/docs/consumer/env.md) for the remaining root patch and the limitation that dependency manifests do not apply it transitively. Automated real-browser E2E and package distribution remain deferred.
 
 ## Original milestone verification result
 
@@ -74,4 +74,4 @@ See [the environment guide](../env.md#pinned-upstream-patches) for the remaining
 - A forced frozen-lockfile reinstall successfully reapplied the checked-in patches before the focused checks and full suite.
 - Standards review found an overly broad backend metadata restriction and incidental Bun cache-marker additions. Both were corrected. Spec review found direct effectful classification was not rejected; literal-classification checks and a no-execution regression now cover it. Conditional backend requirements remain validated at runtime.
 
-Current integration note: the core package patch has also been retired. Stack now owns static graph selection and browser replacement against unmodified Varlock; see [the environment guide](../env.md#unpatched-varlock-integration). Patch requirements above describe the historical implementation.
+Current integration note: the core package patch has also been retired. Stack now owns static graph selection and browser replacement against unmodified Varlock; see [the environment guide](../../packages/stack/docs/consumer/env.md). Patch requirements above describe the historical implementation.

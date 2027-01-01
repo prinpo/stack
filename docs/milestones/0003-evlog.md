@@ -1,6 +1,6 @@
 # Optional evlog integration
 
-The design interview is complete and the implementation boundary is confirmed. The [logging guide](../logger.md) documents the public interface and usage.
+The design interview is complete and the implementation boundary is confirmed. The [logging guide](../../packages/stack/docs/consumer/logger.md) documents the public interface and usage.
 
 ## Purpose
 
@@ -66,7 +66,7 @@ Public toolkit APIs cover ordinary request logging, sampling/filtering, native e
 
 ## Deferred
 
-Streaming integration and client handling, validation-error rewriting/customization, external logging services, browser log collection, application error-action helpers, and mutation feedback. The remaining client follow-up is described by [ADR 0006](../adr/0006-keep-mutation-lifecycle-policies-application-owned.md) and the [connector guide](../eden-query.md#deferred-backend-errors-and-mutation-feedback); basic client error identification inside native Query callbacks is now included above.
+Streaming integration and client handling, validation-error rewriting/customization, external logging services, browser log collection, application error-action helpers, and mutation feedback. The remaining client follow-up is described by [ADR 0006](../adr/0006-keep-mutation-lifecycle-policies-application-owned.md) and the [connector guide](../../packages/stack/docs/consumer/eden-query.md); basic client error identification inside native Query callbacks is now included above.
 
 ## Validation
 

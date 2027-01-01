@@ -4,17 +4,19 @@ import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { dependencies, devDependencies } from "../../package.json";
-import { generateDatabaseExports } from "../generate-database-exports";
-import { generateVite } from "../generate-vite";
+import { devDependencies } from "../../package.json";
+import stack from "../../packages/stack/package.json";
+import { generateDashboard } from "../../packages/stack/scripts/generate-dashboard";
+import { generateDatabaseExports } from "../../packages/stack/scripts/generate-database-exports";
+import { generateVite } from "../../packages/stack/scripts/generate-vite";
 import { command } from "./command";
 import { documentedExample } from "./documentation";
 import { validateInitializer } from "./initializer";
 import { validateWorkspace } from "./workspace";
 
-export { command } from "./command";
+const source = fileURLToPath(new URL("../../packages/stack/", import.meta.url));
 
-export async function preparePackage(source: string, output: string, version: string) {
+export async function preparePackage(output: string, version: string) {
   const stage = await mkdtemp(join(tmpdir(), "stack-pack-"));
   try {
     await mkdir(output, { recursive: true });
@@ -23,9 +25,22 @@ export async function preparePackage(source: string, output: string, version: st
     for (const field of ["scripts", "workspaces", "devDependencies", "devEngines", "overrides"])
       delete manifest[field];
     await writeFile(join(stage, "package.json"), JSON.stringify(manifest, null, 2) + "\n");
-    command(["bun", "run", "dashboard:build"], source);
-    for (const file of [...manifest.files, "README.md", "LICENSE"])
-      await cp(join(source, file), join(stage, file), { recursive: true });
+    for (const specifier of Object.values({
+      ...manifest.dependencies,
+      ...manifest.peerDependencies,
+      ...manifest.optionalDependencies,
+    })) {
+      if (/^(workspace:|catalog:|file:|link:)/.test(String(specifier)))
+        throw new Error(`Cannot publish a local dependency: ${String(specifier)}`);
+    }
+    for (const file of [...manifest.files, "README.md"])
+      await cp(join(source, file), join(stage, file), {
+        recursive: true,
+        filter: (path) =>
+          path !== join(source, "src/generated") && path !== join(source, "src/database/generated"),
+      });
+    await cp(resolve(source, "../../LICENSE"), join(stage, "LICENSE"));
+    await generateDashboard(join(stage, "src/generated"));
     await generateVite(stage);
     await generateDatabaseExports(join(stage, "src/database/generated"));
     const tarball = join(output, `prinpo-stack-${version}.tgz`);
@@ -120,7 +135,7 @@ if (!info.message) throw new Error("Missing native Nodemailer transport");
     const cli = join(consumer, "node_modules/.bin/stack");
     if (!command([cli, "--version"], consumer, env).includes(version))
       throw new Error("Installed CLI reports the wrong version");
-    if (command([cli, "i18n", "--version"], consumer, env).trim() !== dependencies.gt)
+    if (command([cli, "i18n", "--version"], consumer, env).trim() !== stack.dependencies.gt)
       throw new Error("Installed i18n command reports the wrong GT version");
 
     // Add the application's UI peers and toolchain only after backend-only validation.
@@ -350,8 +365,7 @@ if(JSON.stringify(await validated.json())!==JSON.stringify({text:"valid"})) thro
 
 if (import.meta.main) {
   const output = resolve(process.argv[2] ?? "dist/package");
-  const manifest = await Bun.file("package.json").json();
-  const tarball = await preparePackage(process.cwd(), output, manifest.version);
-  await validatePackage(tarball, manifest.version);
+  const tarball = await preparePackage(output, stack.version);
+  await validatePackage(tarball, stack.version);
   console.log(`Validated ${tarball}`);
 }
