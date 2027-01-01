@@ -1,7 +1,7 @@
 import type { ChildProcess } from "node:child_process";
 
+import { lookup } from "node:dns/promises";
 import { createConnection } from "node:net";
-import { networkInterfaces } from "node:os";
 import { relative } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -21,17 +21,11 @@ function httpOrigin(host: string, port: string) {
   return new URL(`http://${name.includes(":") ? "[" + name + "]" : name}:${port}`).origin;
 }
 
-// A configured Vite origin may name a remote reverse proxy. Only probe local listeners.
-function frontendHost(origin: string) {
-  const host = localHost(new URL(origin).hostname);
-  if (
-    host === "localhost" ||
-    Object.values(networkInterfaces())
-      .flat()
-      .some((ip) => ip?.address === host)
-  )
-    return host;
-  return "localhost";
+// Match the listener's DNS resolution. Bun's TCP client can prefer IPv4 even
+// when listen("localhost") selected IPv6.
+async function probeAddress(host: string, port: number) {
+  const name = host === "::" ? "::1" : localHost(host);
+  return { host: (await lookup(name)).address, port };
 }
 
 function listening(host: string, port: number) {
@@ -80,27 +74,21 @@ export class WorkspaceSession {
       this.needed.add("frontend");
       if (portless) {
         frontend = portless.url;
-        this.addresses.set("frontend", {
-          host: localHost(portless.host),
-          port: Number(portless.port),
-        });
+        this.addresses.set("frontend", await probeAddress(portless.host, Number(portless.port)));
       } else {
         const vite = await frontendListener(env, ports);
         frontend = new URL(vite.origin).origin;
         frontendArgs.push(...vite.args);
         if (!env.APP_ORIGIN) overrides._STACK_FRONTEND_ORIGIN = vite.origin;
-        this.addresses.set("frontend", {
-          host: frontendHost(frontend),
-          port: Number(vite.args[vite.args.indexOf("--port") + 1]),
-        });
+        this.addresses.set("frontend", await probeAddress(vite.host, vite.port));
       }
     }
     if (app.backend) {
       this.needed.add("backend");
-      const host = localHost(overrides.HOST ?? portless!.host);
+      const host = overrides.HOST ?? portless!.host;
       const port = overrides.PORT ?? portless!.port;
       backend = httpOrigin(host, port);
-      this.addresses.set("backend", { host, port: Number(port) });
+      this.addresses.set("backend", await probeAddress(host, Number(port)));
     }
     if (app.worker) this.needed.add("worker");
     this.origins = { origin: portless?.url ?? frontend ?? backend ?? null, frontend, backend };

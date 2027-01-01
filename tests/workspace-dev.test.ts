@@ -264,6 +264,22 @@ test("frontend-only sessions report the actual Vite port when the preferred port
   expect(await (await fetch(site.origin)).text()).toContain("site");
 }, 25_000);
 
+test("frontend readiness probes the Vite listener independently of the public origin", async () => {
+  const port = await freePort();
+  const origin = "https://[::1]:8443";
+  await using root = await fixture({
+    "apps/site/package.json": manifest("site"),
+    "apps/site/src/index.html": "<html><body>site</body></html>",
+    "apps/site/vite.config.ts": `export default {
+      server: { host: "127.0.0.1", port: ${port}, strictPort: true, origin: "${origin}" }
+    }`,
+  });
+  await using dev = launch(root.cwd);
+  const [site] = await dev.ready(1);
+  expect(site.origin).toBe(origin);
+  expect(await (await fetch(`http://127.0.0.1:${port}`)).text()).toContain("site");
+}, 25_000);
+
 test("server environment changes publish the new listener and retire the old one", async () => {
   const port = await freePort();
   await using root = await fixture({

@@ -47,6 +47,8 @@ export async function frontendListener(env: NodeJS.ProcessEnv, ports: Disposable
   const host = ["0.0.0.0", "::"].includes(bind) ? "localhost" : bind;
   const hostname = host.includes(":") && !host.startsWith("[") ? "[" + host + "]" : host;
   return {
+    host: bind,
+    port,
     args: ["--strictPort", "--port", String(port)],
     origin:
       server?.origin ?? new URL(`${server?.https ? "https" : "http"}://${hostname}:${port}`).origin,
